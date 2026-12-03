@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `code: "DELETE_DISABLED"`, `get_mcp_server_info` reports `delete_disabled`,
   and `REDMINE_MCP_READ_ONLY` still wins when both are set. Extensions get
   `ActionMode.DELETE`, `is_delete_disabled` and `DELETE_DISABLED_ERROR`
-  ([#ISSUE](https://github.com/jztan/redmine-mcp-server/issues/ISSUE)).
+  ([#485](https://github.com/jztan/redmine-mcp-server/issues/485)).
 
 ### Fixed
 - `get_mcp_server_info` named the wrong user, or none, in the per-user auth
@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Contributors
 - @leompxp, the idea for no-delete mode (`REDMINE_MCP_DISABLE_DELETE`), first
   tried in their fork
-  ([#ISSUE](https://github.com/jztan/redmine-mcp-server/issues/ISSUE))
+  ([#485](https://github.com/jztan/redmine-mcp-server/issues/485))
 
 ## [2.24.0] - 2026-11-28
 ### Added
