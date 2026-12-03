@@ -190,14 +190,25 @@ def _augment_with_agile_data(issue_id: int, result: Dict[str, Any]) -> Dict[str,
 
     Adds ``story_points``, ``agile_sprint_id``, and ``agile_position`` so callers
     can read back agile state (e.g. confirm a sprint move) from the same response.
-    A no-op when the Agile plugin is disabled, and silently omits the fields on
-    any fetch failure — same best-effort contract as ``get_redmine_issue``.
+    A no-op when the Agile plugin is disabled, and omits the fields on any
+    fetch failure, the same best-effort contract as ``get_redmine_issue``. The
+    failure is logged, though: a 403 here (commonly an OAuth token without the
+    ``view_agile_queries`` scope) otherwise reads as an issue that simply has
+    no agile data. A 404 means just that, so it stays at debug level.
     """
     if _is_agile_enabled():
         try:
             result.update(_fetch_agile_data(issue_id))
-        except Exception:
-            pass  # Silently omit agile fields on any failure
+        except ResourceNotFoundError:
+            logging.debug("No agile data for issue %s", issue_id)
+        except Exception as exc:
+            logging.warning(
+                "Could not fetch agile data for issue %s, omitting the agile "
+                "fields: %s: %s",
+                issue_id,
+                type(exc).__name__,
+                exc,
+            )
     return result
 
 

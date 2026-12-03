@@ -7,6 +7,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- `get_mcp_server_info` named the wrong user, or none, in the per-user auth
+  modes. Its `current_user` lookup used the server's own `REDMINE_API_KEY`
+  (or username and password), so in `legacy-per-user`, `oauth`,
+  `oauth-proxy` and `api-key-login` it came back `null`, or named the server
+  account when a stray key was set. It now asks Redmine through the same
+  client as every other tool call, so it names the caller ([#483](https://github.com/jztan/redmine-mcp-server/issues/483)).
+- `api-key-login` now lists `none` in the `token_endpoint_auth_methods_supported`
+  of its authorization-server metadata. Registration already accepted public
+  clients, but a client that checks the list first refused to register
+  as one ([#483](https://github.com/jztan/redmine-mcp-server/issues/483)).
+- A failed RedmineUP Agile lookup on an issue read is now logged as a warning
+  instead of being dropped silently. The agile fields are still left out, but
+  a 403 (for example an OAuth token without `view_agile_queries`) no longer
+  looks the same as an issue with no agile data ([#483](https://github.com/jztan/redmine-mcp-server/issues/483)).
 
 ## [2.24.0] - 2026-11-28
 ### Added

@@ -9,7 +9,11 @@ from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from redminelib.exceptions import AuthError, ResourceNotFoundError  # noqa: E402
+from redminelib.exceptions import (  # noqa: E402
+    AuthError,
+    ForbiddenError,
+    ResourceNotFoundError,
+)
 
 from redmine_mcp_server._env import _is_agile_enabled  # noqa: E402
 from redmine_mcp_server.tools.issues import (  # noqa: E402
@@ -278,16 +282,45 @@ class TestGetRedmineIssueAgile:
     @pytest.mark.asyncio
     @patch("redmine_mcp_server._client.REDMINE_URL", "http://localhost:3000")
     @patch("redmine_mcp_server._client.redmine")
-    async def test_silently_omits_agile_on_any_exception(self, mock_redmine):
+    async def test_omits_agile_on_any_exception_and_logs_it(self, mock_redmine, caplog):
         mock_redmine.issue.get.return_value = _make_minimal_issue(1)
-        mock_redmine.engine.request.side_effect = Exception("plugin not installed")
+        mock_redmine.engine.request.side_effect = ForbiddenError()
 
-        with patch.dict(os.environ, {"REDMINE_AGILE_ENABLED": "true"}):
+        with (
+            patch.dict(os.environ, {"REDMINE_AGILE_ENABLED": "true"}),
+            caplog.at_level("WARNING"),
+        ):
             result = await get_redmine_issue(1)
 
         assert "error" not in result
         assert result["id"] == 1
         assert "story_points" not in result
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert any(
+            "agile data for issue 1" in r.getMessage()
+            and "ForbiddenError" in r.getMessage()
+            for r in warnings
+        )
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.REDMINE_URL", "http://localhost:3000")
+    @patch("redmine_mcp_server._client.redmine")
+    async def test_a_missing_agile_record_is_not_a_warning(self, mock_redmine, caplog):
+        mock_redmine.issue.get.return_value = _make_minimal_issue(1)
+        mock_redmine.engine.request.side_effect = ResourceNotFoundError()
+
+        with (
+            patch.dict(os.environ, {"REDMINE_AGILE_ENABLED": "true"}),
+            caplog.at_level("DEBUG"),
+        ):
+            result = await get_redmine_issue(1)
+
+        assert "story_points" not in result
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelname == "WARNING" and "agile" in r.getMessage()
+        ]
 
 
 GET1 = "http://localhost:3000/issues/1/agile_data.json"
