@@ -676,9 +676,44 @@ class ApiKeyLoginProvider(OAuthProvider):
         """
         routes = super().get_routes(mcp_path)
         for route in routes:
-            if getattr(route, "path", None) == "/authorize":
+            path = getattr(route, "path", None)
+            if path == "/authorize":
                 route.app = _BindingCookieASGI(route.app)
+            elif path == "/.well-known/oauth-authorization-server":
+                route.app = self._authorization_server_metadata_app()
         return routes
+
+    def _authorization_server_metadata_app(self):
+        """The RFC 8414 document, also advertising public clients.
+
+        Registration here accepts ``token_endpoint_auth_method: "none"`` and
+        the token endpoint honours it (the SDK issues no secret for such a
+        client and asks for none), but the SDK's metadata lists only the two
+        ``client_secret_*`` methods. A client that reads the list before
+        registering then refuses to connect as the public client it is.
+        Rebuilt the way FastMCP's ``OAuthProvider.get_routes`` builds it
+        (endpoints on ``base_url``, ``issuer`` from ``issuer_url``), with
+        ``none`` added; a test compares the two documents field by field.
+        """
+        from mcp.server.auth.handlers.metadata import MetadataHandler
+        from mcp.server.auth.routes import build_metadata, cors_middleware
+        from mcp.server.auth.settings import (
+            ClientRegistrationOptions,
+            RevocationOptions,
+        )
+
+        metadata = build_metadata(
+            self.base_url,
+            self.service_documentation_url,
+            self.client_registration_options or ClientRegistrationOptions(),
+            self.revocation_options or RevocationOptions(),
+        )
+        metadata.issuer = self.issuer_url
+        methods = list(metadata.token_endpoint_auth_methods_supported or [])
+        if "none" not in methods:
+            methods.append("none")
+        metadata.token_endpoint_auth_methods_supported = methods
+        return cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"])
 
     # -- client registration ---------------------------------------------
 
