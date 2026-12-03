@@ -305,7 +305,7 @@ def _delete_note_action(note_id: Optional[int] = None, **_: Any) -> Dict[str, An
         "get": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def _manage_crm_note_dispatch(action: str, **kwargs: Any) -> Any:

@@ -45,8 +45,8 @@ from redminelib.exceptions import ResourceNotFoundError, ResourceSetIndexError
 
 from .._client import _get_redmine_client, logger
 from .._decorators import ActionMode, action_dispatch
-from .._env import _is_read_only_mode
-from .._errors import _READ_ONLY_ERROR, _handle_redmine_error
+from .._env import _is_delete_disabled, _is_read_only_mode
+from .._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR, _handle_redmine_error
 from .._offload import offloaded
 from .._serialization import (
     _attachment_to_dict,
@@ -531,10 +531,13 @@ def delete_redmine_news(
         On success: ``{"success": True, "deleted_news_id": N,
         "cascade_deleted": {"comments": C, "attachments": A}}``.
 
-        Blocked in read-only mode (``REDMINE_MCP_READ_ONLY=true``).
+        Blocked in read-only mode (``REDMINE_MCP_READ_ONLY=true``) and in
+        no-delete mode (``REDMINE_MCP_DISABLE_DELETE=true``).
     """
     if _is_read_only_mode():
         return dict(_READ_ONLY_ERROR)
+    if _is_delete_disabled():
+        return dict(_DELETE_DISABLED_ERROR)
     if not _is_positive_int(news_id):
         return {"error": "news_id must be a positive integer."}
 

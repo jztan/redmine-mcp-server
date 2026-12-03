@@ -52,6 +52,12 @@ _READ_ONLY_ERROR = {
     "code": "READ_ONLY",
 }
 
+_DELETE_DISABLED_ERROR = {
+    "error": "Deletes are disabled on this server "
+    "(REDMINE_MCP_DISABLE_DELETE=true). Reads, creates and updates still work.",
+    "code": "DELETE_DISABLED",
+}
+
 
 def _scrub_error_message(message: str) -> str:
     """Redact common secret patterns from an error message.

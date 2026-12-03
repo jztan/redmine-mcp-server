@@ -317,7 +317,11 @@ Two guarantees stay the extension's own to keep, because neither is middleware.
 `action_dispatch` refuses a `WRITE` action under `REDMINE_MCP_READ_ONLY`, which is
 why the example above routes its write through it rather than calling the API
 directly, and a tool that neither goes through it nor opens with its own
-`is_read_only_mode()` guard still writes. And the wrapping described in
+`is_read_only_mode()` guard still writes. [No-delete mode](tool-reference.md#no-delete-mode)
+works the same way: tag an action that destroys a record `ActionMode.DELETE` so
+`action_dispatch` refuses it under `REDMINE_MCP_DISABLE_DELETE`, or open a
+standalone delete tool with an `is_delete_disabled()` guard after the read-only
+one. And the wrapping described in
 [Prompt injection protection](tool-reference.md#prompt-injection-protection) is
 applied by each tool to the fields it returns, so a tool that hands back
 user-controlled Redmine text passes it through `wrap_insecure_content` itself.
@@ -330,10 +334,10 @@ These are the names an extension may import from `redmine_mcp_server.extensions`
 |---|---|
 | Registering a family | `ExtensionSpec`, `register_extension` |
 | Defining tools | `mcp`, `plugin_tag`, `offloaded`, `in_thread`, `action_dispatch`, `ActionMode`, `ToolKind` |
-| Reaching Redmine | `get_redmine_client`, `redmine_url`, `handle_redmine_error`, `READ_ONLY_ERROR` |
+| Reaching Redmine | `get_redmine_client`, `redmine_url`, `handle_redmine_error`, `READ_ONLY_ERROR`, `DELETE_DISABLED_ERROR` |
 | Returning content | `wrap_insecure_content` |
 | Reading a staged upload | `text_from_staged_upload`, `read_staged`, `resolve_staged_upload_owner`, `staged_upload_owner` |
-| Validation and environment | `is_positive_int`, `is_true_env`, `is_read_only_mode`, `is_crm_enabled` |
+| Validation and environment | `is_positive_int`, `is_true_env`, `is_read_only_mode`, `is_delete_disabled`, `is_crm_enabled` |
 
 The module docstring of `src/redmine_mcp_server/extensions.py` is the reference for
 what each of them does. Nothing else in the package is a stable import: the private

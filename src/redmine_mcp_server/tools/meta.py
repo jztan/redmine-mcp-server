@@ -26,7 +26,11 @@ import logging
 from typing import Any, Dict, Optional
 
 from .. import __version__
-from .._env import SERVER_INFO_PLUGIN_FLAGS, _is_read_only_mode
+from .._env import (
+    SERVER_INFO_PLUGIN_FLAGS,
+    _is_delete_disabled,
+    _is_read_only_mode,
+)
 from .._extension_registry import REGISTERED_EXTENSIONS
 from ..server import mcp
 
@@ -114,6 +118,9 @@ async def get_mcp_server_info() -> Dict[str, Any]:
         - ``read_only_mode`` (bool): whether ``REDMINE_MCP_READ_ONLY``
           is enabled. When ``True``, all write tools refuse with the
           standard read-only error.
+        - ``delete_disabled`` (bool): whether ``REDMINE_MCP_DISABLE_DELETE``
+          is enabled. When ``True``, delete tools and ``delete`` actions
+          refuse with ``code: "DELETE_DISABLED"``; everything else works.
         - ``auth_mode`` (str): the configured ``REDMINE_AUTH_MODE``, e.g.
           ``"legacy"``, ``"legacy-per-user"``, ``"oauth"``,
           ``"oauth-proxy"`` or ``"api-key-login"``.
@@ -149,6 +156,7 @@ async def get_mcp_server_info() -> Dict[str, Any]:
         {
             "server_version": "1.3.0",
             "read_only_mode": False,
+            "delete_disabled": False,
             "auth_mode": "legacy",
             "current_user": {"id": 5, "login": "vitex", "name": "Vítězslav Dvořák"},
             "plugin_flags": {
@@ -171,6 +179,7 @@ async def get_mcp_server_info() -> Dict[str, Any]:
     return {
         "server_version": __version__,
         "read_only_mode": _is_read_only_mode(),
+        "delete_disabled": _is_delete_disabled(),
         "auth_mode": (os.environ.get("REDMINE_AUTH_MODE") or "legacy").lower(),
         "current_user": await _fetch_current_user_info(),
         "plugin_flags": {

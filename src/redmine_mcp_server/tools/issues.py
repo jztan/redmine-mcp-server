@@ -36,8 +36,13 @@ from .._custom_fields import (
     _unverified_issue_fields,
 )
 from .._decorators import ActionMode, action_dispatch
-from .._env import _is_agile_enabled, _is_read_only_mode, _is_tags_enabled
-from .._errors import _READ_ONLY_ERROR, _handle_redmine_error
+from .._env import (
+    _is_agile_enabled,
+    _is_delete_disabled,
+    _is_read_only_mode,
+    _is_tags_enabled,
+)
+from .._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR, _handle_redmine_error
 from .._extension_registry import (
     extension_issue_payload_skip_keys,
     extension_issue_query_filters,
@@ -3240,7 +3245,7 @@ def _delete_issue_relation_action(
     {
         "list": ActionMode.READ,
         "create": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def manage_issue_relation(
@@ -3362,12 +3367,15 @@ async def delete_redmine_issue(
         On 404: ``{"error", "code": "NOT_FOUND", "upstream_status":
         404, "issue_id"}``.
 
-        Blocked in read-only mode (``REDMINE_MCP_READ_ONLY=true``).
+        Blocked in read-only mode (``REDMINE_MCP_READ_ONLY=true``) and in
+        no-delete mode (``REDMINE_MCP_DISABLE_DELETE=true``).
     """
     from redminelib.exceptions import ResourceNotFoundError
 
     if _is_read_only_mode():
         return dict(_READ_ONLY_ERROR)
+    if _is_delete_disabled():
+        return dict(_DELETE_DISABLED_ERROR)
     await _ensure_cleanup_started()
 
     if not _is_positive_int(issue_id):
@@ -3666,6 +3674,17 @@ def _edit_issue_note_action(
             return patch_error
         notes = patched
 
+    # Redmine destroys a journal whose text is cleared when it carries no
+    # field changes, so an edit to blank text is a delete in disguise.
+    if not (notes or "").strip() and _is_delete_disabled():
+        return {
+            **_DELETE_DISABLED_ERROR,
+            "hint": (
+                "Clearing a note's text makes Redmine delete the note, so "
+                "an edit to empty text is refused while deletes are disabled."
+            ),
+        }
+
     try:
         params: Dict[str, Any] = {"notes": notes}
         if private_notes is not None:
@@ -3961,7 +3980,7 @@ def _delete_issue_category_action(
         "list": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def manage_issue_category(

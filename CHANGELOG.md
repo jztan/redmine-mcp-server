@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- No-delete mode: `REDMINE_MCP_DISABLE_DELETE=true` refuses deletes and
+  leaves reads, creates and updates working. It covers `delete_redmine_issue`,
+  `delete_redmine_news`, `delete_file`, the `delete` action of every
+  `manage_X` tool that has one, and a `manage_issue_note` edit to blank text,
+  since Redmine deletes a note whose text is cleared. Refusals carry
+  `code: "DELETE_DISABLED"`, `get_mcp_server_info` reports `delete_disabled`,
+  and `REDMINE_MCP_READ_ONLY` still wins when both are set. Extensions get
+  `ActionMode.DELETE`, `is_delete_disabled` and `DELETE_DISABLED_ERROR`
+  ([#ISSUE](https://github.com/jztan/redmine-mcp-server/issues/ISSUE)).
+
 ### Fixed
 - `get_mcp_server_info` named the wrong user, or none, in the per-user auth
   modes. Its `current_user` lookup used the server's own `REDMINE_API_KEY`

@@ -72,6 +72,7 @@ Codes returned for a failed Redmine request:
 | `PROTOCOL_MISMATCH` | `REDMINE_URL` uses the wrong scheme (`http` vs `https`) |
 | `VERSION_MISMATCH` | The feature needs a newer Redmine or plugin version |
 | `READ_ONLY` | A write was refused because `REDMINE_MCP_READ_ONLY=true` |
+| `DELETE_DISABLED` | A delete was refused because `REDMINE_MCP_DISABLE_DELETE=true` |
 | `UNKNOWN_ERROR` | Anything else, including a tool error that set no code of its own |
 
 Codes returned before a request is made:
@@ -321,6 +322,47 @@ instead of executing (write actions only — read actions within the same tool s
 - `manage_helpdesk_ticket`: `set_contact`, `create` blocked; `get` allowed (also requires `REDMINE_HELPDESK_TICKETS_ENABLED=true`)
 
 All read tools (`get_redmine_issue`, `list_redmine_issues`, `list_redmine_projects`, etc.) continue to work normally. `manage_order` has only read actions (`list`, `get`), so read-only mode leaves it untouched. The admin-gated `cleanup_attachment_files` tool (when registered via `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true`) is also unaffected — it performs local filesystem cleanup, not Redmine mutations.
+
+### No-Delete Mode
+
+Block only deletes, leaving reads, creates and updates working, by setting the
+`REDMINE_MCP_DISABLE_DELETE` environment variable:
+
+```bash
+# In .env file
+REDMINE_MCP_DISABLE_DELETE=true
+```
+
+When enabled, these return an error with `code: "DELETE_DISABLED"` instead of
+executing:
+
+**Delete tools:**
+- `delete_redmine_issue`
+- `delete_redmine_news`
+- `delete_file`
+
+**The `delete` action only** (every other action of the tool still works):
+- `manage_redmine_wiki_page`
+- `manage_redmine_version`
+- `manage_issue_category`
+- `manage_issue_relation`
+- `manage_contact` (also requires `REDMINE_CRM_ENABLED=true`)
+- `manage_deal`, `manage_deal_category` (also require `REDMINE_DEALS_ENABLED=true`)
+- `manage_crm_note` (also requires `REDMINE_CRM_ENABLED=true` or `REDMINE_DEALS_ENABLED=true`)
+
+**`manage_issue_note` `edit` to blank text:** Redmine deletes a note whose text
+is cleared, so an edit that would leave it empty (including a `notes_edits`
+patch that removes all of it) is refused too.
+
+Not blocked: `remove` on `manage_issue_watcher` and `manage_project_member`, and
+`remove_from_project` on `manage_contact`. They undo a link rather than destroy
+a record, and the matching add restores it. `cleanup_attachment_files` is not
+blocked either, since it only removes this server's own expired download copies.
+
+`REDMINE_MCP_READ_ONLY` covers every write, deletes included, so with both set a
+delete returns `READ_ONLY`. `get_mcp_server_info` reports the setting as
+`delete_disabled`. Like read-only mode, this refuses at call time and leaves the
+tools listed; use the [tool allow list](#tool-allow-list) to hide a tool.
 
 ### Tool Allow List
 
@@ -1593,7 +1635,7 @@ update_redmine_issue(
 
 ### `delete_redmine_issue`
 
-Hard-delete an issue via `DELETE /issues/{id}.json`. Blocked when `REDMINE_MCP_READ_ONLY=true`.
+Hard-delete an issue via `DELETE /issues/{id}.json`. Blocked when `REDMINE_MCP_READ_ONLY=true` or `REDMINE_MCP_DISABLE_DELETE=true`.
 
 Issue deletion in Redmine is **irreversible** and cascades to subtasks, journals (comments), attachments, time entries, and inbound relations from issues that referenced this one. To prevent accidental destruction, the tool refuses unless `confirm_delete=True`, and refuses *again* when the issue has subtasks unless `confirm_delete_with_children=True` is also passed.
 
@@ -1746,7 +1788,7 @@ manage_issue_relation(action="delete", relation_id=42)
 ```
 
 **Notes:**
-- `list` is allowed in read-only mode; `create` and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`.
+- `list` is allowed in read-only mode; `create` and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 
 ---
 
@@ -1882,7 +1924,7 @@ manage_issue_category(action="delete", category_id=3, reassign_to_id=7)
 ```
 
 **Notes:**
-- `list` works in read-only mode; `create`, `update`, and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`.
+- `list` works in read-only mode; `create`, `update`, and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 - `update` requires at least one of `name` or `assigned_to_id`.
 
 ---
@@ -2545,7 +2587,7 @@ manage_redmine_wiki_page(
 ```
 
 **Notes:**
-- `list` and `get` are allowed in read-only mode; `create`, `update`, `delete`, and `rename` are blocked when `REDMINE_MCP_READ_ONLY=true`.
+- `list` and `get` are allowed in read-only mode; `create`, `update`, `delete`, and `rename` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 - Wiki page titles typically use underscores instead of spaces.
 - Content format depends on the Redmine server's Text formatting setting (Textile, Markdown, CommonMark or none). The tool's description states which syntax this server renders; `get_mcp_server_info` returns it as `text_formatting`. See `REDMINE_TEXT_FORMATTING`.
 - Use `get_redmine_attachment` to download wiki attachments.
@@ -2822,7 +2864,7 @@ Delete a file from a Redmine project. Uses `DELETE /attachments/{id}.json` since
 **Notes:**
 - Redmine's `DELETE /attachments/{id}.json` removes ANY attachment, not just project files. To prevent accidental deletion of issue attachments, `delete_file` first fetches the target and checks its `container_type`. If it's not `Project` (e.g., it's an `Issue` or `WikiPage` attachment), the tool refuses and tells the caller how to bypass.
 - To intentionally delete an issue/wiki/news attachment via this tool, pass `confirm_delete_any_attachment=True`.
-- Respects `REDMINE_MCP_READ_ONLY`.
+- Respects `REDMINE_MCP_READ_ONLY` and `REDMINE_MCP_DISABLE_DELETE`.
 
 ---
 
@@ -3297,7 +3339,7 @@ manage_contact(action="remove_from_project", contact_id=42, project_id="support"
 ```
 
 **Notes:**
-- `list` and `get` are allowed in read-only mode; `create`, `update`, `delete`, `assign_to_project`, and `remove_from_project` are blocked when `REDMINE_MCP_READ_ONLY=true`.
+- `list` and `get` are allowed in read-only mode; `create`, `update`, `delete`, `assign_to_project`, and `remove_from_project` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 - **Pagination metadata.** `total` is the `total_count` the contacts response carries alongside the collection itself, so it costs no extra request and a truncated read is visible without paging until an empty page comes back. The CRM plugin renders it: `app/views/contacts/index.api.rsb` wraps the array in `api_meta(:total_count => @contacts_count, :offset => @offset, :limit => @limit)` (confirmed on 4.4.5 Pro).
 - **`has_next` is measured, not guessed.** A further page exists when `offset + limit` is below the total, rather than when "the page came back full", so a collection whose size is an exact multiple of the page size is not reported as having one more page than it has. `list_redmine_issues` still infers `has_next` from a full page and can be wrong on that boundary.
 - **`total` is `null` when no reported total measures the collection being paged.** Read it as "not reported", never as a number. Two cases produce it. A build that renders no `total_count` at all is one. The other is `search`: `ContactsController#index` counts with `@query.object_count`, which applies the query filters but *not* `params[:search]` -- `ContactQuery` registers no `search` filter -- while the rows come from `results_scope(:search => ...)`. The reported total therefore describes the collection before the search, so it is not offered as this page's total. Every other narrowing parameter this tool sends (`project_id`, `tags`, `assigned_to_id`, `author_id` and the Pro attribute filters) *is* a registered filter, so those narrow the count too and `total` stays exact. Whenever `total` is `null`, `has_next` falls back to the full-page inference rather than going `null` too, because a `null` is falsy and a caller testing it would stop mid-collection.
@@ -3370,7 +3412,7 @@ manage_deal(action="delete", deal_id=9)
 ```
 
 **Notes:**
-- `list` and `get` are allowed in read-only mode; `create`, `update`, and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`.
+- `list` and `get` are allowed in read-only mode; `create`, `update`, and `delete` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 - **`list` returns only OPEN deals unless you ask for more.** `DealQuery` seeds itself with a `status_id` filter on operator `o`, the same default `/issues.json` applies, so won and lost deals are absent from an unfiltered call. Pass `status_id="*"` for all statuses, `"c"` for won and lost, or a numeric id for one status — `status_id` is a `:list_status` filter, so Redmine accepts those operators alongside a plain id.
 - **All five actions require `view_deals`.** `deals#index` is excluded from `before_action :authorize` but then runs `find_optional_project`, whose Redmine implementation calls `authorize_global`, so it is authorized too — a caller without the permission gets a permission error, not an empty list. `Deal.visible` narrows what a permitted caller sees; it does not substitute for the check.
 - **`price` is sent as a string.** The plugin parses it with `String#gsub!` against the instance's configured thousands and decimal separators, so a JSON number raises `NoMethodError` server-side. Pass an unformatted value such as `"1500.5"`; pre-formatted input is reinterpreted per those settings.
@@ -3677,6 +3719,7 @@ Return the MCP server's version, enabled-feature flags, and the identity of the 
 **Returns:**
 - `server_version` (string): the deployed package version (from `importlib.metadata`). The literal `"0.0.0+unknown"` when the package metadata is unavailable (rare; source-tree runs without an editable install).
 - `read_only_mode` (boolean): whether `REDMINE_MCP_READ_ONLY` is enabled. When `True`, all write tools refuse with the standard read-only error.
+- `delete_disabled` (boolean): whether `REDMINE_MCP_DISABLE_DELETE` is enabled. When `True`, deletes refuse with `code: "DELETE_DISABLED"` (see [No-Delete Mode](#no-delete-mode)).
 - `auth_mode` (string): `"oauth"` or `"legacy"`.
 - `current_user` (dict or null): `{id, login, name}` for the Redmine user this call runs as: the configured account in `legacy` mode, the caller in the per-user modes. `null` when the server cannot reach Redmine (check `/health` for connectivity status). Use this to confirm who `assigned_to_id="me"` resolves to, which matters when a shared or robot API key is in use.
 - `plugin_flags` (dict): which plugin-gated tool families are enabled. Keys: `agile`, `checklists`, `products`, `orders`, `crm`, `deals`, `dmsf`, `helpdesk`, `helpdesk_tickets`, `tags`, plus one per family registered by an [extension](extensions.md). `True` means the family's tools are listed and routable and will reach the underlying plugin endpoints (for `tags`, that `get_redmine_issue` returns a `tags` array); `False` means they are hidden from `tools/list` (calling them by name returns "Unknown tool"), except for `agile` and `tags`, which only add fields to core tools and are never hidden (for `tags`, the field is simply omitted).

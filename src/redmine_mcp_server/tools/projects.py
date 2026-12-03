@@ -840,7 +840,7 @@ def _delete_redmine_version_action(
     {
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def manage_redmine_version(

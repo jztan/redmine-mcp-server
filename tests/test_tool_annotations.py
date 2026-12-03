@@ -210,10 +210,10 @@ class TestClassificationCrossChecks:
             # branch.
             if name not in TOOL_KINDS:
                 continue
-            if ActionMode.WRITE in spec.values():
+            if {ActionMode.WRITE, ActionMode.DELETE} & set(spec.values()):
                 assert (
                     TOOL_KINDS[name] is not ToolKind.READ
-                ), f"{name} has WRITE actions but is classified READ"
+                ), f"{name} has WRITE or DELETE actions but is classified READ"
 
     def test_all_mixed_tools_are_covered(self):
         """Guard against a rename silently dropping cross-check coverage.
