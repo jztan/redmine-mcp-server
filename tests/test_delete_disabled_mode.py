@@ -335,3 +335,107 @@ class TestBlankNoteEdit:
         ):
             result = await manage_issue_note(action="edit", journal_id=9, notes="")
         assert result.get("code") != "DELETE_DISABLED"
+
+
+# --- payloads that delete through an update ---------------------------------
+
+from fastmcp import Client, FastMCP  # noqa: E402
+
+from redmine_mcp_server._delete_guard_middleware import (  # noqa: E402
+    DeleteGuardMiddleware,
+    destructive_keys,
+)
+
+
+class TestDestructiveKeys:
+    def test_deleted_attachment_ids(self):
+        assert destructive_keys({"fields": {"deleted_attachment_ids": [4]}}) == [
+            "fields.deleted_attachment_ids"
+        ]
+
+    def test_empty_deleted_attachment_ids_is_harmless(self):
+        assert destructive_keys({"fields": {"deleted_attachment_ids": []}}) == []
+
+    @pytest.mark.parametrize("flag", [True, 1, "1", "true", "yes"])
+    def test_nested_destroy(self, flag):
+        args = {"fields": {"checklists_attributes": [{"id": 3, "_destroy": flag}]}}
+        assert destructive_keys(args) == ["fields.checklists_attributes[0]._destroy"]
+
+    @pytest.mark.parametrize("flag", [False, 0, "0", "false", "", None])
+    def test_destroy_off_is_harmless(self, flag):
+        assert destructive_keys({"fields": {"a": {"_destroy": flag}}}) == []
+
+    def test_json_string_payload_is_parsed(self):
+        args = {"fields": '{"address_attributes": {"_destroy": "1"}}'}
+        assert destructive_keys(args) == ["fields.address_attributes._destroy"]
+
+    def test_text_is_never_parsed(self):
+        """A description that quotes such JSON is content, not a request."""
+        args = {"description": '{"deleted_attachment_ids": [1]}', "notes": "_destroy"}
+        assert destructive_keys(args) == []
+
+    def test_ordinary_update(self):
+        assert destructive_keys({"fields": {"subject": "x", "status_id": 2}}) == []
+
+
+def _guarded_app(calls):
+    app = FastMCP("t")
+
+    @app.tool()
+    def update_thing(fields: dict) -> dict:
+        calls.append(fields)
+        return {"ok": True}
+
+    app.add_middleware(DeleteGuardMiddleware())
+    return app
+
+
+class TestDeleteGuardMiddleware:
+    @pytest.mark.asyncio
+    async def test_refused_when_on(self):
+        calls = []
+        with patch.dict(os.environ, ON):
+            async with Client(_guarded_app(calls)) as c:
+                r = await c.call_tool(
+                    "update_thing",
+                    {"fields": {"deleted_attachment_ids": [4]}},
+                    raise_on_error=False,
+                )
+        payload = r.structured_content
+        assert payload["code"] == "DELETE_DISABLED"
+        assert "fields.deleted_attachment_ids" in payload["hint"]
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_passes_when_off(self):
+        calls = []
+        with patch.dict(os.environ, {}, clear=True):
+            async with Client(_guarded_app(calls)) as c:
+                await c.call_tool(
+                    "update_thing", {"fields": {"deleted_attachment_ids": [4]}}
+                )
+        assert calls == [{"deleted_attachment_ids": [4]}]
+
+    @pytest.mark.asyncio
+    async def test_ordinary_call_passes_when_on(self):
+        calls = []
+        with patch.dict(os.environ, ON):
+            async with Client(_guarded_app(calls)) as c:
+                await c.call_tool("update_thing", {"fields": {"subject": "x"}})
+        assert calls == [{"subject": "x"}]
+
+    @pytest.mark.asyncio
+    async def test_read_only_wins(self):
+        """With both on, the tool's own READ_ONLY refusal is what the caller sees."""
+        calls = []
+        with patch.dict(os.environ, BOTH):
+            async with Client(_guarded_app(calls)) as c:
+                await c.call_tool(
+                    "update_thing", {"fields": {"deleted_attachment_ids": [4]}}
+                )
+        assert calls == [{"deleted_attachment_ids": [4]}]
+
+    def test_registered_on_the_real_server(self):
+        from redmine_mcp_server import main
+
+        assert any(isinstance(m, DeleteGuardMiddleware) for m in main.mcp.middleware)

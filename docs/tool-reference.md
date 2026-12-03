@@ -351,8 +351,16 @@ executing:
 - `manage_crm_note` (also requires `REDMINE_CRM_ENABLED=true` or `REDMINE_DEALS_ENABLED=true`)
 
 **`manage_issue_note` `edit` to blank text:** Redmine deletes a note whose text
-is cleared, so an edit that would leave it empty (including a `notes_edits`
-patch that removes all of it) is refused too.
+is cleared when the note carries no field changes, so an edit that would leave
+it empty (including a `notes_edits` patch that removes all of it) is refused
+too.
+
+**Writes that delete:** any tool call whose arguments carry a non-empty
+`deleted_attachment_ids` (an issue update deletes those attachments) or a
+truthy `_destroy` inside a nested `*_attributes` payload (checklist items, a
+contact's address, or whatever a plugin accepts) is refused before it reaches
+Redmine. The hint names the offending keys; leave them out to make the rest of
+the change. Only argument keys are checked, never text.
 
 Not blocked: `remove` on `manage_issue_watcher` and `manage_project_member`, and
 `remove_from_project` on `manage_contact`. They undo a link rather than destroy
