@@ -27,10 +27,11 @@ from .._env import (
     _admin_tools_enabled,
     _get_int_env,
     _get_upload_file_roots,
+    _is_delete_disabled,
     _is_read_only_mode,
     _is_stdio_transport,
 )
-from .._errors import _READ_ONLY_ERROR, _handle_redmine_error
+from .._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR, _handle_redmine_error
 from .._offload import in_thread, offloaded
 from .._serialization import (
     _iter_capped,
@@ -1061,10 +1062,14 @@ def delete_file(
 
     Returns:
         Dictionary with ``success: true`` on success. On failure, a dict
-        with an ``"error"`` key is returned.
+        with an ``"error"`` key is returned. Blocked in read-only mode
+        (``REDMINE_MCP_READ_ONLY=true``) and in no-delete mode
+        (``REDMINE_MCP_DISABLE_DELETE=true``).
     """
     if _is_read_only_mode():
         return dict(_READ_ONLY_ERROR)
+    if _is_delete_disabled():
+        return dict(_DELETE_DISABLED_ERROR)
 
     client = _get_redmine_client()
 

@@ -74,8 +74,11 @@ Read-only mode is the exception, and the one thing a tool here has to
 apply itself: nothing in the middleware stack enforces it, so a built-in
 write tool either goes through :func:`action_dispatch`, which refuses a
 ``WRITE`` action under ``REDMINE_MCP_READ_ONLY``, or opens with its own
-``is_read_only_mode()`` guard. An extension's write tools do the same. The
-same is true of ``wrap_insecure_content`` on user-controlled text.
+``is_read_only_mode()`` guard. An extension's write tools do the same. No-delete
+mode (``REDMINE_MCP_DISABLE_DELETE``) works the same way: tag an action that
+destroys a record ``ActionMode.DELETE``, or open a standalone delete tool with
+an ``is_delete_disabled()`` guard after the read-only one. The same is true of
+``wrap_insecure_content`` on user-controlled text.
 
 Besides the spec, the names in ``__all__`` are the rest of the contract:
 the building blocks a tool needs, re-exported without their leading
@@ -96,10 +99,11 @@ from ._decorators import ActionMode, action_dispatch
 from ._env import (
     SERVER_INFO_PLUGIN_FLAGS,
     _is_crm_enabled,
+    _is_delete_disabled,
     _is_read_only_mode,
     _is_true_env,
 )
-from ._errors import _READ_ONLY_ERROR, _handle_redmine_error
+from ._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR, _handle_redmine_error
 from ._extension_registry import REGISTERED_EXTENSIONS
 from ._offload import in_thread, offloaded
 from ._plugin_visibility import PLUGIN_FLAGS, plugin_tag
@@ -110,6 +114,7 @@ from .server import mcp
 
 __all__ = [
     "ActionMode",
+    "DELETE_DISABLED_ERROR",
     "ExtensionSpec",
     "READ_ONLY_ERROR",
     "ToolKind",
@@ -118,6 +123,7 @@ __all__ = [
     "handle_redmine_error",
     "in_thread",
     "is_crm_enabled",
+    "is_delete_disabled",
     "is_positive_int",
     "is_read_only_mode",
     "is_true_env",
@@ -139,7 +145,9 @@ __all__ = [
 get_redmine_client = _client._get_redmine_client
 handle_redmine_error = _handle_redmine_error
 READ_ONLY_ERROR = _READ_ONLY_ERROR
+DELETE_DISABLED_ERROR = _DELETE_DISABLED_ERROR
 is_crm_enabled = _is_crm_enabled
+is_delete_disabled = _is_delete_disabled
 is_positive_int = _is_positive_int
 is_read_only_mode = _is_read_only_mode
 is_true_env = _is_true_env

@@ -862,7 +862,7 @@ def _remove_contact_from_project_action(
         "get": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
         "assign_to_project": ActionMode.WRITE,
         "remove_from_project": ActionMode.WRITE,
     }

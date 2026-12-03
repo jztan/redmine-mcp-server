@@ -107,6 +107,19 @@ async def test_reflects_read_only_mode(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_reflects_delete_disabled(monkeypatch):
+    monkeypatch.setenv("REDMINE_MCP_DISABLE_DELETE", "true")
+    async with Client(_server.mcp) as client:
+        result = await client.call_tool("get_mcp_server_info", {})
+    assert result.data["delete_disabled"] is True
+
+    monkeypatch.setenv("REDMINE_MCP_DISABLE_DELETE", "false")
+    async with Client(_server.mcp) as client:
+        result = await client.call_tool("get_mcp_server_info", {})
+    assert result.data["delete_disabled"] is False
+
+
+@pytest.mark.asyncio
 async def test_reflects_auth_mode(monkeypatch):
     monkeypatch.setenv("REDMINE_AUTH_MODE", "oauth")
     async with Client(_server.mcp) as client:
@@ -154,6 +167,7 @@ async def test_does_not_leak_credentials_or_hostnames(monkeypatch):
     assert set(result.data.keys()) == {
         "server_version",
         "read_only_mode",
+        "delete_disabled",
         "auth_mode",
         "current_user",
         "plugin_flags",

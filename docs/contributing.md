@@ -111,7 +111,7 @@ Cross-cutting utilities live as flat private modules:
 | Module | Responsibility |
 |---|---|
 | `_client.py` | Redmine connection (legacy, `legacy-per-user`, `oauth`, `oauth-proxy`, `api-key-login`, and `trusted-header`), module-level config, logger |
-| `_errors.py` | `_handle_redmine_error`, `_scrub_error_message`, `_READ_ONLY_ERROR` |
+| `_errors.py` | `_handle_redmine_error`, `_scrub_error_message`, `_READ_ONLY_ERROR`, `_DELETE_DISABLED_ERROR` |
 | `_validation.py` | Input validators (`_is_positive_int`, `_is_valid_project_id`, `_validate_hours`) |
 | `_serialization.py` | `wrap_insecure_content`, `_safe_isoformat`, `_iter_capped`, `_named_ref`, `_coerce_json_safe`, `_normalize_csv_list` |
 | `_env.py` | Environment accessors: read-only / plugin flags (`_is_read_only_mode`, `_is_*_enabled`), secret resolution with Docker/Kubernetes `*_FILE` support (`get_secret`, `get_required`, `get_required_secret`), `require_introspection_credentials`, `get_allowed_client_redirect_uris` (oauth-proxy redirect-URI allowlist), `get_health_introspection_ttl_seconds`, `get_oauth_proxy_access_token_expiry_seconds` (oauth-proxy client token lifetime), `get_extension_modules` (parses `REDMINE_MCP_EXTENSIONS`), `get_transport` (parses `REDMINE_MCP_TRANSPORT`) |
@@ -223,9 +223,12 @@ async def manage_widget(action: str, project_id=None, name=None):
 
 The decorator handles:
 - Action validation (returns `{"error": "Invalid action ..."}` on bad input)
-- Read-only guard for `WRITE` actions (returns `_READ_ONLY_ERROR` if env enables read-only mode)
-- `_ensure_cleanup_started()` for `WRITE` actions
+- Read-only guard for `WRITE` and `DELETE` actions (returns `_READ_ONLY_ERROR` if env enables read-only mode)
+- No-delete guard for `DELETE` actions (returns `_DELETE_DISABLED_ERROR` if `REDMINE_MCP_DISABLE_DELETE` is on)
+- `_ensure_cleanup_started()` for `WRITE` and `DELETE` actions
 - Routing to the per-action handler
+
+Tag an action that destroys a record `ActionMode.DELETE`, not `WRITE`; a test fails if an action named `delete` is tagged anything else. Unlinking actions (`remove` a watcher or member) stay `WRITE`. A standalone delete tool checks `_is_delete_disabled()` itself, right after its read-only check.
 
 Per-action handlers stay responsible for: their own parameter validation, calling the Redmine API, and wrapping exceptions via `_handle_redmine_error`.
 

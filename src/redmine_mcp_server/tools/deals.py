@@ -532,7 +532,7 @@ def _delete_deal_action(
         "get": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def _manage_deal_dispatch(action: str, **kwargs: Any) -> Any:
@@ -896,7 +896,7 @@ def _delete_deal_category_action(
         "list": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
     }
 )
 async def _manage_deal_category_dispatch(action: str, **kwargs: Any) -> Any:

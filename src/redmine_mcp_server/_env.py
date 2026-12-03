@@ -15,6 +15,11 @@ def _is_read_only_mode() -> bool:
     return _is_true_env("REDMINE_MCP_READ_ONLY", "false")
 
 
+def _is_delete_disabled() -> bool:
+    """Check if delete operations are refused (REDMINE_MCP_DISABLE_DELETE)."""
+    return _is_true_env("REDMINE_MCP_DISABLE_DELETE", "false")
+
+
 def _is_agile_enabled() -> bool:
     """Check if RedmineUP Agile plugin support is enabled."""
     return _is_true_env("REDMINE_AGILE_ENABLED", "false")

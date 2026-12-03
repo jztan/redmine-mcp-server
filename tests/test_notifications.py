@@ -153,7 +153,7 @@ class TestMailTable:
             for action in spec.actions:
                 assert action in ACTION_SPECS[name], f"{name}: {action}"
                 assert (
-                    ACTION_SPECS[name][action] is ActionMode.WRITE
+                    ACTION_SPECS[name][action] is not ActionMode.READ
                 ), f"{name}: {action} is a read action"
 
     def test_table_size_and_effect_counts(self):

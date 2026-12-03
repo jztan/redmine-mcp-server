@@ -525,7 +525,7 @@ def _rename_wiki_page_action(
         "get": ActionMode.READ,
         "create": ActionMode.WRITE,
         "update": ActionMode.WRITE,
-        "delete": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
         "rename": ActionMode.WRITE,
     }
 )

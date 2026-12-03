@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 from ._env import get_extension_modules, get_transport  # noqa: E402
 from ._plugin_visibility import apply_plugin_visibility, plugin_tag  # noqa: E402
+from ._delete_guard_middleware import DeleteGuardMiddleware  # noqa: E402
 from ._tool_allow_list import (  # noqa: E402
     _TOOL_KEY_PREFIX,
     build_tool_allow_list,
@@ -309,6 +310,11 @@ if TOOL_ALLOW_LIST is not None:
         len(TOOL_ALLOW_LIST.allowed),
         ", ".join(sorted(TOOL_ALLOW_LIST.allowed)),
     )
+
+# No-delete mode also covers deletes that ride on an ordinary write
+# (deleted_attachment_ids, nested _destroy). Always registered: the flag is
+# read per call, like REDMINE_MCP_READ_ONLY.
+mcp.add_middleware(DeleteGuardMiddleware())
 
 REDMINE_AUTH_MODE = os.environ.get("REDMINE_AUTH_MODE", "legacy").lower()
 AUTHENTICATED_AUTH_MODES = {"oauth", "oauth-proxy", "api-key-login"}

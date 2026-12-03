@@ -2,8 +2,10 @@
 
 `@action_dispatch` enforces the `manage_X(action=...)` shape:
   - validates `action` against the spec
-  - applies read-only guard for write actions
-  - calls `_ensure_cleanup_started()` for write actions
+  - applies read-only guard for write and delete actions
+  - applies the no-delete guard (REDMINE_MCP_DISABLE_DELETE) for delete
+    actions; read-only wins when both are on
+  - calls `_ensure_cleanup_started()` for write and delete actions
   - dispatches to the per-action handler
 
 The decorated function receives `(action, **kwargs)` and returns a dict
@@ -18,13 +20,16 @@ import inspect
 from typing import Any, Awaitable, Callable, Dict
 
 from ._cleanup import _ensure_cleanup_started
-from ._env import _is_read_only_mode
-from ._errors import _READ_ONLY_ERROR
+from ._env import _is_delete_disabled, _is_read_only_mode
+from ._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR
 
 
 class ActionMode(enum.Enum):
     READ = "read"
     WRITE = "write"
+    # Destroys a record outright. A write for read-only mode, and also
+    # refused on its own when REDMINE_MCP_DISABLE_DELETE is on.
+    DELETE = "delete"
 
 
 # Per-tool action specs, recorded at decoration time so tests can cross-check
@@ -55,9 +60,11 @@ def action_dispatch(spec: Dict[str, ActionMode]):
                     )
                 }
             mode = spec[action]
-            if mode is ActionMode.WRITE:
+            if mode is not ActionMode.READ:
                 if _is_read_only_mode():
                     return dict(_READ_ONLY_ERROR)
+                if mode is ActionMode.DELETE and _is_delete_disabled():
+                    return dict(_DELETE_DISABLED_ERROR)
                 await _ensure_cleanup_started()
             handlers = handler_map_fn(action, **kwargs)
             if inspect.isawaitable(handlers):

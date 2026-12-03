@@ -12,8 +12,8 @@ uploading it before the request being asked for is issued. So a filter key on a
 read tool performs a local file read and a write to Redmine, and neither
 ``REDMINE_MCP_READ_ONLY`` nor the ``uploads`` scope check in
 ``oauth_scopes.py`` sees it: the read-only gate fires only for
-``ActionMode.WRITE`` actions, and the scope check reads the write tools' own
-named ``uploads`` parameter, not a key nested inside ``filters``.
+non-read (``WRITE`` or ``DELETE``) actions, and the scope check reads the
+write tools' own named ``uploads`` parameter, not a key nested inside ``filters``.
 
 The tests drive the real tools with only ``engine.request`` stubbed, so the
 merge order, the validation and the library's own decoding are all real. Each
@@ -122,7 +122,7 @@ async def test_issue_filters_refusal_survives_read_only_mode(
 
     Pinned because ``REDMINE_MCP_READ_ONLY`` is the mechanism a reader would
     assume already covers this, and it does not: the gate fires only for
-    ``ActionMode.WRITE`` and this is a read tool.
+    a non-read mode and this is a read tool.
     """
     monkeypatch.setenv("REDMINE_MCP_READ_ONLY", "true")
     secret = tmp_path / "dot-env"
