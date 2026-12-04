@@ -350,6 +350,16 @@ A 403, 5xx, timeout, or connection error during the check never produces this me
    - API key authentication is recommended over username/password
    - More secure and doesn't require password storage
 
+### OAuth: Most Tools Missing, Only `view_project`, `search_project`, `view_members` Granted
+
+**Symptoms:**
+- In the `oauth` or `oauth-proxy` mode, the client lists only a handful of tools (no issue tools)
+- `get_mcp_server_info` returns a `scope_hint`, or an `INSUFFICIENT_SCOPE` error lists exactly those three granted scopes
+
+**Cause:** the client requested no scopes, so Redmine granted its default scopes (its public permissions).
+
+**Solution:** configure the client to request the scopes this server lists in `scopes_supported` (from `/.well-known/oauth-protected-resource`), then disconnect and sign in again. In `oauth-proxy` mode the Redmine OAuth application must allow every scope the client requests.
+
 ### Permission Denied Errors
 
 **Symptoms:**

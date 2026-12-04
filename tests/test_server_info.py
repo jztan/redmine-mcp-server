@@ -328,3 +328,31 @@ async def test_current_user_is_none_when_the_lookup_fails():
         _client, "_get_redmine_client", side_effect=RuntimeError("no credential")
     ):
         assert await meta._fetch_current_user_info() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scopes,expected",
+    [
+        (["view_project", "search_project", "view_members"], True),
+        (["view_project", "view_issues"], False),
+    ],
+)
+async def test_scope_hint_for_default_scopes_only(monkeypatch, scopes, expected):
+    """oauth-proxy token with only Redmine's defaults gets a scope_hint: a client
+    holding them sees few tools, so the error path alone would rarely fire."""
+    from types import SimpleNamespace
+
+    from redmine_mcp_server.tools import meta
+
+    monkeypatch.setenv("REDMINE_AUTH_MODE", "oauth-proxy")
+    monkeypatch.setattr(
+        meta, "get_access_token", lambda: SimpleNamespace(scopes=scopes)
+    )
+    result = await meta.get_mcp_server_info()
+
+    assert ("scope_hint" in result) is expected
+    if expected:
+        assert result["scope_hint"].startswith(
+            "This token has only Redmine's default scopes."
+        )

@@ -8,10 +8,15 @@ from fastmcp import Client, FastMCP
 
 import redmine_mcp_server._scope_middleware as scope_mw
 from redmine_mcp_server._env import _is_scope_enforcement_enabled
-from redmine_mcp_server._scope_middleware import ScopeEnforcementMiddleware
+from redmine_mcp_server._scope_middleware import (
+    ScopeEnforcementMiddleware,
+    _denial_payload,
+)
 from redmine_mcp_server.oauth_scopes import (
+    REDMINE_DEFAULT_SCOPES,
     TOOL_SCOPES,
     advertised_scopes,
+    default_scope_hint,
     scopes_for_action,
     tool_visible,
 )
@@ -636,3 +641,51 @@ class TestServerWiring:
         names = self._middlewares(instance)
         assert "ScopeEnforcementMiddleware" not in names
         assert any("scope enforcement" in r.message.lower() for r in caplog.records)
+
+
+HINT_TEXT = (
+    "This token has only Redmine's default scopes. If your client did not "
+    "request any scopes, configure it to request the ones this server lists "
+    "in scopes_supported, then sign in again."
+)
+
+
+class TestDefaultScopeHint:
+    """A token holding only Redmine's defaults is explained, in OAuth modes."""
+
+    @pytest.mark.parametrize("mode", ["oauth", "oauth-proxy"])
+    @pytest.mark.parametrize(
+        "granted",
+        [{"view_project", "search_project", "view_members"}, {"view_project"}],
+    )
+    def test_hint_for_default_scopes(self, mode, granted):
+        assert default_scope_hint(granted, mode) == HINT_TEXT
+
+    @pytest.mark.parametrize(
+        "mode,granted",
+        [
+            ("oauth-proxy", {"view_project", "view_issues"}),
+            ("oauth-proxy", set()),
+            ("api-key-login", {"view_project"}),
+            ("legacy", {"view_project"}),
+        ],
+    )
+    def test_no_hint(self, mode, granted):
+        assert default_scope_hint(granted, mode) is None
+
+    def test_constant_is_redmines_public_permissions(self):
+        assert REDMINE_DEFAULT_SCOPES == {
+            "view_project",
+            "search_project",
+            "view_members",
+        }
+
+    def test_denial_hint_carries_sentence(self, monkeypatch):
+        monkeypatch.setenv("REDMINE_AUTH_MODE", "oauth-proxy")
+        payload = _denial_payload(frozenset({"view_issues"}), {"view_project"})
+        assert payload["hint"].endswith(HINT_TEXT)
+
+    def test_denial_hint_without_sentence(self, monkeypatch):
+        monkeypatch.setenv("REDMINE_AUTH_MODE", "oauth-proxy")
+        payload = _denial_payload(frozenset({"add_issues"}), {"view_issues"})
+        assert HINT_TEXT not in payload["hint"]

@@ -311,6 +311,11 @@ Notes:
 - Making a note private needs `set_notes_private` as well: `private_notes:
   true` on `update_redmine_issue`, or any `private_notes` value on a
   `manage_issue_note` edit.
+- A client that requests no scopes is granted Redmine's defaults, its public
+  permissions (`view_project`, `search_project`, `view_members`), and sees
+  only the few tools they allow. In `oauth-proxy` mode the server forwards no
+  scope in that case. `get_mcp_server_info` then returns a `scope_hint`;
+  configure the client to request the scopes listed in `scopes_supported`.
 
 ### Tokens issued before scope enforcement
 
