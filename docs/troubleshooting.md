@@ -354,7 +354,7 @@ A 403, 5xx, timeout, or connection error during the check never produces this me
 
 **Symptoms:**
 - In the `oauth` or `oauth-proxy` mode, the client lists only a handful of tools (no issue tools)
-- `get_mcp_server_info` returns a `scope_hint`, or an `INSUFFICIENT_SCOPE` error lists exactly those three granted scopes
+- `get_mcp_server_info` returns a `scope_hint`, or an `INSUFFICIENT_SCOPE` error lists only scopes from those three as granted
 
 **Cause:** the client requested no scopes, so Redmine granted its default scopes (its public permissions).
 

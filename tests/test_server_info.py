@@ -332,20 +332,22 @@ async def test_current_user_is_none_when_the_lookup_fails():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "scopes,expected",
+    "mode,scopes,expected",
     [
-        (["view_project", "search_project", "view_members"], True),
-        (["view_project", "view_issues"], False),
+        ("oauth-proxy", ["view_project", "search_project", "view_members"], True),
+        ("oauth", ["view_project"], True),
+        ("oauth-proxy", ["view_project", "view_issues"], False),
+        ("api-key-login", ["view_project"], False),
     ],
 )
-async def test_scope_hint_for_default_scopes_only(monkeypatch, scopes, expected):
+async def test_scope_hint_for_default_scopes_only(monkeypatch, mode, scopes, expected):
     """oauth-proxy token with only Redmine's defaults gets a scope_hint: a client
     holding them sees few tools, so the error path alone would rarely fire."""
     from types import SimpleNamespace
 
     from redmine_mcp_server.tools import meta
 
-    monkeypatch.setenv("REDMINE_AUTH_MODE", "oauth-proxy")
+    monkeypatch.setenv("REDMINE_AUTH_MODE", mode)
     monkeypatch.setattr(
         meta, "get_access_token", lambda: SimpleNamespace(scopes=scopes)
     )
