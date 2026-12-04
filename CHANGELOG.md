@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.25.0] - 2026-12-04
 ### Added
 - No-delete mode: `REDMINE_MCP_DISABLE_DELETE=true` refuses deletes and
   leaves reads, creates and updates working. It covers `delete_redmine_issue`,
@@ -2736,6 +2738,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comprehensive authentication support (username/password and API key)
 - Docker containerization support
 
+[2.25.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.25.0
 [2.24.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.24.0
 [2.23.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.23.0
 [2.22.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.22.0
