@@ -7,6 +7,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- The server no longer serves fastmcp listen streams. Clients on MCP protocol
+  2026-07-28 are no longer told it sends tool, prompt or resource list changes
+  or supports resource subscriptions, since it does neither, and
+  `subscriptions/listen` now answers method not found. Older-protocol clients
+  see no change. Extensions' `notify_*` calls do nothing
+  ([#487](https://github.com/jztan/redmine-mcp-server/issues/487)).
+- The fastmcp floor is now 4.2.6, the first release without authlib, and the
+  authlib security constraint it needed is gone
+  ([#487](https://github.com/jztan/redmine-mcp-server/issues/487)).
+
+### Fixed
+- In the `oauth` and `oauth-proxy` modes, a client that requested no scopes
+  got only Redmine's default scopes (`view_project`, `search_project`,
+  `view_members`) and saw a handful of tools with no explanation.
+  `get_mcp_server_info` now returns a `scope_hint` for such a token, and an
+  `INSUFFICIENT_SCOPE` error carries the same sentence: request the scopes in
+  `scopes_supported`, then sign in again
+  ([#487](https://github.com/jztan/redmine-mcp-server/issues/487)).
 
 ## [2.25.0] - 2026-12-04
 ### Added
