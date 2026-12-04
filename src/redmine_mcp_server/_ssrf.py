@@ -43,8 +43,16 @@ def _allow_private_fetch_urls() -> bool:
 
 
 def _is_ip_publicly_routable(ip: ipaddress._BaseAddress) -> bool:
-    """Return True if ``ip`` is publicly routable (not private/special)."""
-    return not (
+    """Return True if ``ip`` is publicly routable (not private/special).
+
+    ``is_global`` catches special-purpose ranges the other flags miss, such
+    as RFC 6598 shared address space (100.64.0.0/10, used by carrier NAT
+    and Tailscale). An IPv4-mapped IPv6 address is judged as its IPv4 form.
+    """
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_global and not (
         ip.is_private
         or ip.is_loopback
         or ip.is_link_local

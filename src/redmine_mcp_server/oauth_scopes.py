@@ -431,9 +431,10 @@ def configured_advertised_scopes() -> list[str]:
 #
 # Boundary: this map gates each tool's base permission only. Argument-
 # conditional permissions (manage_subtasks when parent_issue_id changes,
-# set_notes_private via update flags, create_issue_tags/edit_issue_tags
-# for tag_list, plugin permissions for RedmineUP products/contacts/
-# checklists) remain enforced by Redmine's own role and scope checks.
+# create_issue_tags/edit_issue_tags for tag_list, plugin permissions for
+# RedmineUP products/contacts/checklists) remain enforced by Redmine's
+# own role and scope checks. set_notes_private is the exception, added
+# per call by required_scopes_for_call (see _changes_note_privacy).
 #
 # Anti-drift: tests/test_scope_enforcement.py asserts every registered
 # tool is mapped and every enforced scope is advertised.
@@ -677,10 +678,13 @@ def tool_visible(entry: ToolScopeEntry, token_scopes: set) -> bool:
 # Redmine's "add a comment" operation. Redmine gates it on
 # add_issue_notes (Issue#notes_addable?), not edit_issues, so a
 # commenter token must pass and an edit-only token must be denied,
-# mirroring Redmine's own check. Attaching uploads or touching any
-# other field remains a real edit.
+# mirroring Redmine's own check. Attaching uploads, touching any other
+# field, or setting the description through description_edits or
+# description_upload_id remains a real edit: the tool body turns those
+# into a description write after this check has run.
 _NOTES_ONLY_FIELDS = frozenset({"notes", "private_notes"})
 _NOTES_ONLY_SCOPES = frozenset({"add_issue_notes"})
+_UPDATE_WRITE_PARAMS = ("uploads", "description_edits", "description_upload_id")
 
 
 def _is_notes_only_update(arguments: Optional[dict]) -> bool:
@@ -688,9 +692,26 @@ def _is_notes_only_update(arguments: Optional[dict]) -> bool:
     fields = args.get("fields")
     if not isinstance(fields, dict) or not fields:
         return False
-    if args.get("uploads"):
+    if any(args.get(name) is not None for name in _UPDATE_WRITE_PARAMS):
         return False
     return set(fields) <= _NOTES_ONLY_FIELDS
+
+
+# Note privacy: Redmine applies private_notes only for set_notes_private,
+# and in api-key-login mode the key carries the user's whole role, so the
+# token scope is the only thing narrowing it. A private note on an issue
+# update, or any privacy change on a note edit, needs the scope too.
+_NOTE_PRIVACY_SCOPES = frozenset({"set_notes_private"})
+
+
+def _changes_note_privacy(tool_name: str, arguments: Optional[dict]) -> bool:
+    args = arguments or {}
+    if tool_name == "update_redmine_issue":
+        fields = args.get("fields")
+        return isinstance(fields, dict) and bool(fields.get("private_notes"))
+    if tool_name == "manage_issue_note" and args.get("action") == "edit":
+        return args.get("private_notes") is not None
+    return False
 
 
 # manage_issue_note edit carve-out (#460): Redmine's Journal#editable_by?
@@ -718,6 +739,18 @@ def required_scopes_for_call(
     requires ``edit_own_issue_notes`` instead of ``edit_issue_notes`` when
     the token holds only the former.
     """
+    required = _base_scopes_for_call(tool_name, entry, arguments, token_scopes)
+    if required is not None and _changes_note_privacy(tool_name, arguments):
+        return required | _NOTE_PRIVACY_SCOPES
+    return required
+
+
+def _base_scopes_for_call(
+    tool_name: str,
+    entry: ToolScopeEntry,
+    arguments: Optional[dict],
+    token_scopes: Optional[set],
+) -> Optional[frozenset]:
     if tool_name == "update_redmine_issue" and _is_notes_only_update(arguments):
         return _NOTES_ONLY_SCOPES
     required = scopes_for_action(entry, arguments)

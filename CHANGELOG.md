@@ -31,6 +31,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of its authorization-server metadata. Registration already accepted public
   clients, but a client that checks the list first refused to register
   as one ([#483](https://github.com/jztan/redmine-mcp-server/issues/483)).
+- Security: a token holding only `add_issue_notes` could change an issue's
+  description. `update_redmine_issue` treated a call whose `fields` held only
+  a note as a comment, even when `description_edits` or
+  `description_upload_id` rewrote the description in the same call. Those
+  calls now require `edit_issues`. In `api-key-login` mode, where the token
+  scope is the only limit below the user's Redmine role, this let a
+  comment-only client edit any issue the user could edit.
+- Security: making a note private now requires the `set_notes_private`
+  scope (`private_notes: true` on `update_redmine_issue`, or `private_notes`
+  on a `manage_issue_note` edit). It was left to Redmine, which in
+  `api-key-login` mode checks only the user's role.
+- Security: the attachment URL fetch now refuses every address that is not
+  globally routable, including 100.64.0.0/10 (carrier NAT and Tailscale) and
+  its IPv4-mapped form, which the private-address check let through.
 - A failed RedmineUP Agile lookup on an issue read is now logged as a warning
   instead of being dropped silently. The agile fields are still left out, but
   a 403 (for example an OAuth token without `view_agile_queries`) no longer
@@ -40,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - @leompxp, the idea for no-delete mode (`REDMINE_MCP_DISABLE_DELETE`), first
   tried in their fork
   ([#485](https://github.com/jztan/redmine-mcp-server/issues/485))
+- @HotWater-015, reported the `update_redmine_issue` scope bypass and the
+  100.64.0.0/10 gap in the attachment URL fetch, privately
 
 ## [2.24.0] - 2026-11-28
 ### Added

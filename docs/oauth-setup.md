@@ -305,8 +305,12 @@ Notes:
   `view_orders` on the user's roles, not on the token, so the user still
   needs that role permission to see any order.
 - A notes-only `update_redmine_issue` call (fields containing nothing but
-  `notes` / `private_notes`, no uploads) requires `add_issue_notes` instead
-  of `edit_issues`, mirroring Redmine's own note-adding permission.
+  `notes` / `private_notes`, and no `uploads`, `description_edits` or
+  `description_upload_id`) requires `add_issue_notes` instead of
+  `edit_issues`, mirroring Redmine's own note-adding permission.
+- Making a note private needs `set_notes_private` as well: `private_notes:
+  true` on `update_redmine_issue`, or any `private_notes` value on a
+  `manage_issue_note` edit.
 
 ### Tokens issued before scope enforcement
 

@@ -176,7 +176,12 @@ def _make_server():
 
     @mcp.tool()
     async def update_redmine_issue(
-        issue_id: int, fields: dict | None = None, uploads: list | None = None
+        issue_id: int,
+        fields: dict | None = None,
+        uploads: list | None = None,
+        description_edits: list | None = None,
+        description_expected_sha256: str | None = None,
+        description_upload_id: str | None = None,
     ) -> dict:
         return {"updated": issue_id}
 
@@ -189,7 +194,9 @@ def _make_server():
         return {"action": action}
 
     @mcp.tool()
-    async def manage_issue_note(action: str, journal_id: int = 0) -> dict:
+    async def manage_issue_note(
+        action: str, journal_id: int = 0, private_notes: bool | None = None
+    ) -> dict:
         return {"action": action, "journal_id": journal_id}
 
     @mcp.tool()
@@ -382,6 +389,80 @@ class TestNotesOnlyCarveOut:
         assert "edit_issues" in payload["error"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"description_edits": [{"find": "a", "replace": "b"}]},
+            {"description_edits": []},
+            {"description_upload_id": "abc"},
+        ],
+        ids=["description_edits", "empty_description_edits", "description_upload_id"],
+    )
+    async def test_notes_with_description_write_require_edit_issues(
+        self, scoped_token, extra
+    ):
+        # A note must not carry a description change past the commenter
+        # carve-out: these parameters set the description in the tool body.
+        scoped_token(["add_issue_notes"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "update_redmine_issue",
+                {"issue_id": 1, "fields": {"notes": "hi"}, **extra},
+                raise_on_error=False,
+            )
+        payload = json.loads(result.content[0].text)
+        assert payload["code"] == "INSUFFICIENT_SCOPE"
+        assert "edit_issues" in payload["error"]
+
+    @pytest.mark.asyncio
+    async def test_private_note_requires_set_notes_private(self, scoped_token):
+        scoped_token(["add_issue_notes"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "update_redmine_issue",
+                {"issue_id": 1, "fields": {"notes": "hi", "private_notes": True}},
+                raise_on_error=False,
+            )
+        payload = json.loads(result.content[0].text)
+        assert payload["code"] == "INSUFFICIENT_SCOPE"
+        assert "set_notes_private" in payload["error"]
+
+    @pytest.mark.asyncio
+    async def test_private_note_allowed_with_set_notes_private(self, scoped_token):
+        scoped_token(["add_issue_notes", "set_notes_private"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "update_redmine_issue",
+                {"issue_id": 1, "fields": {"notes": "hi", "private_notes": True}},
+            )
+        assert result.structured_content == {"updated": 1}
+
+    @pytest.mark.asyncio
+    async def test_public_note_flag_needs_no_extra_scope(self, scoped_token):
+        scoped_token(["add_issue_notes"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "update_redmine_issue",
+                {"issue_id": 1, "fields": {"notes": "hi", "private_notes": False}},
+            )
+        assert result.structured_content == {"updated": 1}
+
+    @pytest.mark.asyncio
+    async def test_edit_with_private_notes_requires_set_notes_private(
+        self, scoped_token
+    ):
+        scoped_token(["edit_issues"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "update_redmine_issue",
+                {"issue_id": 1, "fields": {"subject": "x", "private_notes": True}},
+                raise_on_error=False,
+            )
+        payload = json.loads(result.content[0].text)
+        assert payload["code"] == "INSUFFICIENT_SCOPE"
+        assert "set_notes_private" in payload["error"]
+
+    @pytest.mark.asyncio
     async def test_notes_only_denied_for_edit_issues_only_token(self, scoped_token):
         # Mirrors Redmine: edit_issues alone cannot add notes.
         scoped_token(["edit_issues"])
@@ -445,6 +526,36 @@ class TestOwnNoteEditCarveOut:
         payload = json.loads(result.content[0].text)
         assert payload["code"] == "INSUFFICIENT_SCOPE"
         assert "set_notes_private" in payload["error"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("scopes", [["edit_issue_notes"], ["edit_own_issue_notes"]])
+    @pytest.mark.parametrize("flag", [True, False])
+    async def test_edit_changing_privacy_requires_set_notes_private(
+        self, scoped_token, scopes, flag
+    ):
+        # Either value changes who can see the note.
+        scoped_token(scopes)
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "manage_issue_note",
+                {"action": "edit", "journal_id": 7, "private_notes": flag},
+                raise_on_error=False,
+            )
+        payload = json.loads(result.content[0].text)
+        assert payload["code"] == "INSUFFICIENT_SCOPE"
+        assert "set_notes_private" in payload["error"]
+
+    @pytest.mark.asyncio
+    async def test_edit_changing_privacy_allowed_with_set_notes_private(
+        self, scoped_token
+    ):
+        scoped_token(["edit_own_issue_notes", "set_notes_private"])
+        async with Client(_make_server()) as client:
+            result = await client.call_tool(
+                "manage_issue_note",
+                {"action": "edit", "journal_id": 7, "private_notes": True},
+            )
+        assert result.structured_content == {"action": "edit", "journal_id": 7}
 
     @pytest.mark.asyncio
     async def test_list_tools_visible_with_own_scope_only(self, scoped_token):

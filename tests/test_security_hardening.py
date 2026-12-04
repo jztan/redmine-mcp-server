@@ -115,6 +115,37 @@ class TestIsHostnameSafeForFetch:
         assert safe is False
         assert "non-public" in err or "resolve" in err.lower()
 
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "100.64.0.1",  # RFC 6598 shared address space (CGNAT, Tailscale)
+            "100.127.255.254",
+            "::ffff:100.64.0.1",  # the same, IPv4-mapped
+            "192.0.0.8",  # IETF protocol assignments
+            "198.18.0.1",  # benchmarking
+            "192.0.2.1",  # documentation
+        ],
+    )
+    def test_non_global_ranges_rejected(self, monkeypatch, address):
+        monkeypatch.delenv("REDMINE_ALLOW_PRIVATE_FETCH_URLS", raising=False)
+        family = 10 if ":" in address else 2
+        with patch(
+            "redmine_mcp_server._ssrf.socket.getaddrinfo",
+            return_value=[(family, 1, 6, "", (address, 0))],
+        ):
+            safe, err, _ip = _is_hostname_safe_for_fetch("internal.example")
+        assert safe is False
+        assert "non-public" in err
+
+    def test_public_address_still_allowed(self, monkeypatch):
+        monkeypatch.delenv("REDMINE_ALLOW_PRIVATE_FETCH_URLS", raising=False)
+        with patch(
+            "redmine_mcp_server._ssrf.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.215.14", 0))],
+        ):
+            safe, err, ip = _is_hostname_safe_for_fetch("example.com")
+        assert safe is True and err is None and ip == "93.184.215.14"
+
     def test_rfc1918_10_network_rejected(self, monkeypatch):
         monkeypatch.delenv("REDMINE_ALLOW_PRIVATE_FETCH_URLS", raising=False)
         with patch(
