@@ -18,6 +18,7 @@ built without ``auth=`` and behaves as before.
 import logging
 import os
 
+import fastmcp
 from fastmcp import FastMCP
 
 from ._annotations import annotations_for
@@ -214,6 +215,11 @@ class _AnnotatingFastMCP(FastMCP):
 
         return decorator
 
+
+# This server never publishes list or resource changes, so it does not serve
+# listen streams (protocol 2026-07-28) or advertise listChanged/subscribe to
+# those clients. fastmcp reads this setting only when an instance is built.
+fastmcp.settings.enable_subscriptions_listen = False
 
 mcp = _AnnotatingFastMCP(
     "redmine_mcp_tools", auth=AUTH_PROVIDER, instructions=SERVER_INSTRUCTIONS

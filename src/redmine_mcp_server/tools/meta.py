@@ -25,6 +25,8 @@ string and current-user identity are unambiguously safe.
 import logging
 from typing import Any, Dict, Optional
 
+from fastmcp.server.dependencies import get_access_token
+
 from .. import __version__
 from .._env import (
     SERVER_INFO_PLUGIN_FLAGS,
@@ -32,6 +34,7 @@ from .._env import (
     _is_read_only_mode,
 )
 from .._extension_registry import REGISTERED_EXTENSIONS
+from ..oauth_scopes import default_scope_hint
 from ..server import mcp
 
 logger = logging.getLogger("redmine_mcp_server")
@@ -146,6 +149,10 @@ async def get_mcp_server_info() -> Dict[str, Any]:
         - ``text_formatting_source`` (str): ``env`` (set by
           ``REDMINE_TEXT_FORMATTING``), ``detected`` (read from an issue
           page), or ``unknown``.
+        - ``scope_hint`` (str, only when it applies): in the ``oauth`` and
+          ``oauth-proxy`` modes, present when the token holds only
+          Redmine's default scopes, which a client gets when it requests
+          none. It says how to fix the client.
 
     The response intentionally excludes credentials, internal
     hostnames, file-system paths, and any other operator-config that
@@ -176,11 +183,12 @@ async def get_mcp_server_info() -> Dict[str, Any]:
     from .._text_formatting import current_format
 
     formatting = await current_format()
-    return {
+    auth_mode = (os.environ.get("REDMINE_AUTH_MODE") or "legacy").lower()
+    info: Dict[str, Any] = {
         "server_version": __version__,
         "read_only_mode": _is_read_only_mode(),
         "delete_disabled": _is_delete_disabled(),
-        "auth_mode": (os.environ.get("REDMINE_AUTH_MODE") or "legacy").lower(),
+        "auth_mode": auth_mode,
         "current_user": await _fetch_current_user_info(),
         "plugin_flags": {
             **{
@@ -192,3 +200,9 @@ async def get_mcp_server_info() -> Dict[str, Any]:
         "text_formatting": formatting.value,
         "text_formatting_source": formatting.source,
     }
+    token = get_access_token()
+    if token is not None:
+        hint = default_scope_hint(token.scopes or [], auth_mode)
+        if hint:
+            info["scope_hint"] = hint
+    return info

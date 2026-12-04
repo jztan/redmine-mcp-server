@@ -33,7 +33,7 @@ Exclusions:
 """
 
 import os
-from typing import Dict, Optional, Union
+from typing import Dict, Iterable, Optional, Union
 
 from ._env import (
     _is_agile_enabled,
@@ -763,6 +763,35 @@ def _base_scopes_for_call(
     ):
         return _OWN_NOTE_EDIT_SCOPES
     return required
+
+
+# Redmine's OAuth default scopes are its public permissions
+# (config/initializers/30-redmine.rb: default_scopes(*Redmine::AccessControl
+# .public_permissions.map(&:name))), the same three on 6.1 and 7.0. A client
+# that requests no scopes in the oauth modes ends up with exactly these, and
+# then sees only the few tools they allow. A plugin that adds a public
+# permission puts its grant outside this set, so the hint below stays silent.
+REDMINE_DEFAULT_SCOPES = frozenset({"view_project", "search_project", "view_members"})
+_DEFAULT_SCOPE_HINT_MODES = frozenset({"oauth", "oauth-proxy"})
+_DEFAULT_SCOPE_HINT = (
+    "This token has only Redmine's default scopes. If your client did not "
+    "request any scopes, configure it to request the ones this server lists "
+    "in scopes_supported, then sign in again."
+)
+
+
+def default_scope_hint(granted: Iterable[str], auth_mode: str) -> Optional[str]:
+    """Explain a token that holds only Redmine's default scopes, or None.
+
+    Only the oauth modes: in api-key-login a client that requests no scopes is
+    granted the full advertised list, so the explanation would be wrong there.
+    """
+    if auth_mode not in _DEFAULT_SCOPE_HINT_MODES:
+        return None
+    granted_set = set(granted)
+    if granted_set and granted_set <= REDMINE_DEFAULT_SCOPES:
+        return _DEFAULT_SCOPE_HINT
+    return None
 
 
 def tool_visible_for(tool_name: str, entry: ToolScopeEntry, token_scopes: set) -> bool:

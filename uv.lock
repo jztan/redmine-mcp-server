@@ -11,7 +11,6 @@ resolution-markers = [
 
 [manifest]
 constraints = [
-    { name = "authlib", specifier = ">=1.9.5" },
     { name = "certifi", specifier = ">=2026.10.18" },
     { name = "click", specifier = ">=8.3.3" },
     { name = "dnspython", specifier = ">=2.9.2" },
@@ -1489,7 +1488,7 @@ test = [
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=23.0.0,<27" },
     { name = "cryptography", specifier = ">=48.0.1,<51" },
-    { name = "fastmcp", specifier = ">=4.2.4,<5" },
+    { name = "fastmcp", specifier = ">=4.2.6,<5" },
     { name = "flake8", marker = "extra == 'dev'", specifier = ">=6.0.0,<8" },
     { name = "httpx", specifier = ">=0.27.0,<1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.1,<1" },

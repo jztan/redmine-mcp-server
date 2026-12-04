@@ -326,6 +326,11 @@ one. And the wrapping described in
 applied by each tool to the fields it returns, so a tool that hands back
 user-controlled Redmine text passes it through `wrap_insecure_content` itself.
 
+The tool list is fixed at startup, and the server does not serve fastmcp's
+listen streams, so `mcp.notify_tools_changed()` and the other `notify_*`
+methods do nothing. An extension that registers its tools at import time, like
+the example above, needs neither.
+
 ## The surface
 
 These are the names an extension may import from `redmine_mcp_server.extensions`:

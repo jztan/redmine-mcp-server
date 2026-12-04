@@ -32,27 +32,38 @@ requirements (see tests/test_auth_factory.py).
 """
 
 import logging
+import os
 from typing import Any, Dict
 
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware
 
 from ._tool_error_middleware import build_error_tool_result
-from .oauth_scopes import TOOL_SCOPES, required_scopes_for_call, tool_visible_for
+from .oauth_scopes import (
+    TOOL_SCOPES,
+    default_scope_hint,
+    required_scopes_for_call,
+    tool_visible_for,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def _denial_payload(missing: frozenset, granted: set) -> Dict[str, Any]:
     missing_str = ", ".join(sorted(missing))
+    hint = (
+        "Re-authorize with the missing scope(s) included, or ask the "
+        "Redmine administrator to add them to the OAuth application. "
+        f"Missing scopes: {missing_str}. "
+        f"Granted scopes: {', '.join(sorted(granted)) or '(none)'}."
+    )
+    auth_mode = (os.environ.get("REDMINE_AUTH_MODE") or "legacy").lower()
+    default_hint = default_scope_hint(granted, auth_mode)
+    if default_hint:
+        hint = f"{hint} {default_hint}"
     return {
         "error": ("Access token lacks required OAuth scope(s): " f"{missing_str}."),
-        "hint": (
-            "Re-authorize with the missing scope(s) included, or ask the "
-            "Redmine administrator to add them to the OAuth application. "
-            f"Missing scopes: {missing_str}. "
-            f"Granted scopes: {', '.join(sorted(granted)) or '(none)'}."
-        ),
+        "hint": hint,
         "code": "INSUFFICIENT_SCOPE",
     }
 
