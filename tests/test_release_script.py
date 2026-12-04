@@ -48,6 +48,21 @@ def test_contributors_extracted_for_each_separator(tmp_path, separator, descript
     assert description in ack
 
 
+@pytest.mark.parametrize("separator", [",", ":", " -", ""])
+def test_hyphenated_handle_kept_whole(tmp_path, separator):
+    """GitHub handles may contain hyphens; the credit must not split there."""
+    body = (
+        "### Added\n- thing\n\n"
+        f"### Contributors\n- @Hot-Water-015{separator} reported a bug\n"
+    )
+    _write_changelog(tmp_path, "9.9.9", body)
+
+    _main_body, ack = release_script.extract_changelog_section(tmp_path, "9.9.9")
+
+    assert "Thanks to **@Hot-Water-015**" in ack
+    assert "- reported a bug" in ack
+
+
 def test_colon_separator_does_not_silently_drop_contributors(tmp_path):
     """Regression: v2.0.0 shipped without credits because the regex did not
     accept the colon separator the no-em-dash writing rule forces."""

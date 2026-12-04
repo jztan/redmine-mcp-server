@@ -471,7 +471,13 @@ def _parse_contributor_entry(entry: str) -> tuple[str, str] | None:
     set keeps the em and en dashes so older entries still parse, even though
     the writing rules no longer produce them.
     """
-    handle = re.match(r"(@\S+?)[\s—–:,-]+(.+)", entry, re.DOTALL)
+    # GitHub handles may contain inner hyphens (``@HotWater-015``), so the
+    # handle is matched whole rather than up to the first separator.
+    handle = re.match(
+        r"(@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)[\s—–:,-]+(.+)",
+        entry,
+        re.DOTALL,
+    )
     if handle:
         return handle.group(1), handle.group(2).strip()
 
