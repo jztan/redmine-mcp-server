@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `REDMINE_MCP_FETCH_ALLOWED_HOSTS` limits the hosts the server downloads a
+  `source_url` from. Unset keeps today's behaviour (any public host). A
+  comma-separated list allows only those hostnames, matched exactly with case
+  ignored, on every redirect hop. `none` refuses `source_url`, and the error
+  names the sources the server does accept. A listed host must still resolve
+  to a public address unless `REDMINE_ALLOW_PRIVATE_FETCH_URLS` is set
+  ([#467](https://github.com/jztan/redmine-mcp-server/issues/467)).
+
 ### Changed
 - The server no longer serves fastmcp listen streams. Clients on MCP protocol
   2026-07-28 are no longer told it sends tool, prompt or resource list changes
@@ -39,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).
 
 ### Contributors
+- @EnesHasani, proposed letting operators restrict or turn off `source_url`
+  fetches
+  ([#467](https://github.com/jztan/redmine-mcp-server/issues/467)).
 - @mliebischer, reported that `create_upload_ticket` was offered where it
   could not work
   ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).

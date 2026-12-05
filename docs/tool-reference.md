@@ -2800,7 +2800,7 @@ This is the project's document store, not an attachment on something. To attach 
 
 **Provide exactly ONE of `upload_id`, `source_url`, `content_base64`, or `file_path`:**
 - `upload_id` (string): a file staged with `create_upload_ticket`, when it is listed: then the way to send a file that lives on the caller's own machine; the bytes never enter a tool argument. Only the caller who created the ticket can name it.
-- `source_url` (string) — the server downloads from an HTTP(S) URL. Preferred whenever the file is already reachable at one, including chaining from another MCP tool that returns a download URL, since it spares the caller the bytes entirely.
+- `source_url` (string): the server downloads from an HTTP(S) URL. Preferred whenever the file is already reachable at one, including chaining from another MCP tool that returns a download URL, since it spares the caller the bytes entirely. An operator can limit the hosts it reaches with `REDMINE_MCP_FETCH_ALLOWED_HOSTS` (exact hostnames, checked on every redirect hop) or turn it off with `none`; a refused host returns an error naming the setting.
 - `content_base64` (string) — raw file bytes encoded as base64. For content the caller **generated** and that is small: a short CSV, an SVG, a note. Not for a file on disk — the payload is written out by the model itself. Pass `sha256` with it.
 - `file_path` (string): a path read on **this server's own** filesystem, inside `ATTACHMENTS_DIR` or a directory listed in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. Filename is derived from the path if `filename` is omitted. It reaches the caller's own files only where the server runs on the caller's machine; against a server on a different host a caller-side path cannot be read, whatever the roots are set to.
 
