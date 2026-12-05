@@ -11,7 +11,8 @@ from typing import Optional
 
 from ._env import _is_stdio_transport
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0"}
+# Bind addresses and loopback names: none of them is a URL a caller can reach.
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::", "::1"}
 
 
 def _public_base_url() -> Optional[str]:

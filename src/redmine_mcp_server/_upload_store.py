@@ -320,9 +320,9 @@ def _unknown_upload_message(upload_id: str) -> str:
             "upload_url before attaching it."
         )
     return (
-        f"No staged upload {upload_id}. This server has no HTTP address, so "
-        "nothing can be staged on it: pass the content inline, or file_path "
-        "for an attachment the server can read."
+        f"No staged upload {upload_id}. This server has no public HTTP "
+        "address, so nothing can be staged on it: pass the content inline, "
+        "or file_path for an attachment the server can read."
     )
 
 

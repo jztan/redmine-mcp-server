@@ -285,9 +285,9 @@ def _off_conversation_route() -> str:
             "to be encoded into the conversation."
         )
     return (
-        "Pass file_path instead if this server can read the file (it runs on "
-        "your machine): the bytes are read from disk, so nothing has to be "
-        "encoded into the conversation."
+        "Pass file_path instead if this server runs on your machine and the "
+        "file is inside its upload roots: the bytes are read from disk, so "
+        "nothing has to be encoded into the conversation."
     )
 
 

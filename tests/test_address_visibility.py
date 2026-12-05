@@ -216,7 +216,7 @@ def test_unknown_upload_error_without_address_says_nothing_can_be_staged(
     monkeypatch.setenv("ATTACHMENTS_DIR", str(tmp_path))
     _, _, error = read_staged(str(uuid.uuid4()))
     text = error["error"]
-    assert "no HTTP address" in text
+    assert "no public HTTP address" in text
     assert "inline" in text
     assert "POST the file" not in text
     assert "create_upload_ticket" not in text
@@ -281,3 +281,37 @@ async def test_ticket_mentions_are_conditional(all_plugin_tools_visible):
         if "create_upload_ticket" in text and phrase not in text:
             offenders.append(tool.name)
     assert offenders == []
+
+
+# --- final review fixes ----------------------------------------------------
+
+
+@pytest.mark.parametrize("bind", ["::", "::1"])
+def test_ipv6_bind_addresses_are_not_routable(no_address, monkeypatch, bind):
+    monkeypatch.setenv("SERVER_HOST", bind)
+    assert _public_base_url() is None
+    assert apply_address_visibility(_server.mcp) is False
+
+
+@pytest.mark.asyncio
+async def test_no_address_file_path_advice_is_conditional(no_address, monkeypatch):
+    """HTTP without PUBLIC_HOST (a bare docker run) also has no address."""
+    import base64
+
+    from redmine_mcp_server.tools.files import _resolve_upload_content
+
+    monkeypatch.setenv("REDMINE_MCP_CONTENT_BASE64_MAX_BYTES", "4")
+    _, _, cap = await _resolve_upload_content(
+        content_base64=base64.b64encode(b"too big").decode(), filename="a.txt"
+    )
+    assert "if this server runs on your machine" in cap["error"]
+
+
+def test_unknown_upload_error_says_no_public_address(no_address, tmp_path, monkeypatch):
+    import uuid
+
+    from redmine_mcp_server._upload_store import read_staged
+
+    monkeypatch.setenv("ATTACHMENTS_DIR", str(tmp_path))
+    _, _, error = read_staged(str(uuid.uuid4()))
+    assert "no public HTTP address" in error["error"]
