@@ -201,3 +201,83 @@ async def test_bare_run_defaults_route_through_the_hook(
     await _server.mcp.run_async(show_banner=False)
     stub_stdio_server.assert_awaited_once()
     assert TOOL not in await _listed()
+
+
+# --- steering text: nothing points at a tool that is not listed ---------
+
+
+def test_unknown_upload_error_without_address_says_nothing_can_be_staged(
+    no_address, tmp_path, monkeypatch
+):
+    import uuid
+
+    from redmine_mcp_server._upload_store import read_staged
+
+    monkeypatch.setenv("ATTACHMENTS_DIR", str(tmp_path))
+    _, _, error = read_staged(str(uuid.uuid4()))
+    text = error["error"]
+    assert "no HTTP address" in text
+    assert "inline" in text
+    assert "POST the file" not in text
+    assert "create_upload_ticket" not in text
+
+
+def test_unknown_upload_error_with_address_points_at_ticket(
+    no_address, tmp_path, monkeypatch
+):
+    import uuid
+
+    from redmine_mcp_server._upload_store import read_staged
+
+    monkeypatch.setenv("ATTACHMENTS_DIR", str(tmp_path))
+    monkeypatch.setenv("PUBLIC_HOST", "mcp.example.org")
+    _, _, error = read_staged(str(uuid.uuid4()))
+    assert "create_upload_ticket" in error["error"]
+
+
+@pytest.mark.asyncio
+async def test_size_cap_and_sha_errors_without_address_suggest_file_path(
+    no_address, monkeypatch
+):
+    import base64
+
+    from redmine_mcp_server.tools.files import (
+        _resolve_upload_content,
+        _verify_integrity,
+    )
+
+    monkeypatch.setenv("REDMINE_MCP_CONTENT_BASE64_MAX_BYTES", "4")
+    sha = _verify_integrity(b"abc", "0" * 64, None)["error"]
+    _, _, cap = await _resolve_upload_content(
+        content_base64=base64.b64encode(b"too big").decode(), filename="a.txt"
+    )
+    for text in (sha, cap["error"]):
+        assert "file_path" in text
+        assert "create_upload_ticket" not in text
+
+    monkeypatch.setenv("PUBLIC_HOST", "mcp.example.org")
+    sha = _verify_integrity(b"abc", "0" * 64, None)["error"]
+    _, _, cap = await _resolve_upload_content(
+        content_base64=base64.b64encode(b"too big").decode(), filename="a.txt"
+    )
+    for text in (sha, cap["error"]):
+        assert "create_upload_ticket" in text
+
+
+@pytest.mark.asyncio
+async def test_ticket_mentions_are_conditional(all_plugin_tools_visible):
+    import json
+
+    phrase = "when ``create_upload_ticket`` is listed"
+    async with Client(_server.mcp) as client:
+        listed = await client.list_tools()
+    offenders = []
+    for tool in listed:
+        if tool.name == TOOL:
+            continue
+        # Whitespace-normalised, so re-wrapping a docstring cannot break it.
+        raw = (tool.description or "") + " " + json.dumps(tool.inputSchema)
+        text = " ".join(raw.replace("\\n", " ").split())
+        if "create_upload_ticket" in text and phrase not in text:
+            offenders.append(tool.name)
+    assert offenders == []

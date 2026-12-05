@@ -48,6 +48,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from ._public_url import _public_base_url
+
 # A ticket is worth a single upload of a bounded size, and only for a few
 # minutes. It is not a credential for anything else, which is why it can be
 # handed to the model at all.
@@ -305,6 +307,25 @@ def _owned_by(record: Dict[str, Any], owner: Optional[str]) -> bool:
     )
 
 
+def _unknown_upload_message(upload_id: str) -> str:
+    """The error for an id with no slot behind it, per deployment (#480).
+
+    Shared by attachment and text parameters, so the no-address wording
+    names both alternatives rather than ``file_path`` alone.
+    """
+    if _public_base_url() is not None:
+        return (
+            f"No staged upload {upload_id}. Create one with "
+            "create_upload_ticket and POST the file to the returned "
+            "upload_url before attaching it."
+        )
+    return (
+        f"No staged upload {upload_id}. This server has no HTTP address, so "
+        "nothing can be staged on it: pass the content inline, or file_path "
+        "for an attachment the server can read."
+    )
+
+
 def read_staged(
     upload_id: str,
     owner: Optional[str] = None,
@@ -332,13 +353,7 @@ def read_staged(
         return (
             b"",
             None,
-            {
-                "error": (
-                    f"No staged upload {upload_id}. Create one with "
-                    "create_upload_ticket and POST the file to the returned "
-                    "upload_url before attaching it."
-                )
-            },
+            {"error": _unknown_upload_message(upload_id)},
         )
 
     if record.get("state") != _STATE_READY:

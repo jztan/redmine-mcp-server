@@ -193,6 +193,9 @@ def text_from_staged_upload(
     extension tool that takes one behaves the same way: the caller writes
     the text to a file, sends it with ``create_upload_ticket``'s route, and
     names the ``upload_id`` instead of writing the text into an argument.
+    That route exists only when ``create_upload_ticket`` is listed (the
+    server has an HTTP address, #480); otherwise no id can exist and the
+    caller passes the text inline.
 
     Returns ``(text, None)``, the file decoded as UTF-8, or
     ``(None, {"error": ...})``. ``label`` names the field in the one error

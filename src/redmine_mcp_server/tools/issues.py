@@ -48,6 +48,7 @@ from .._extension_registry import (
     extension_issue_query_filters,
 )
 from .._offload import in_thread, offloaded
+from .._public_url import _public_base_url
 from .. import _upload_store
 from .._serialization import (
     _attachment_to_dict,
@@ -1979,8 +1980,9 @@ async def create_redmine_issue(
             with ``description_upload_id``.
         description_upload_id: Take the whole description from a file staged
             with ``create_upload_ticket``, decoded as UTF-8, instead of
-            writing it out here. **The way to open an issue with a long
-            description.** At creation the text is new by definition, and a
+            writing it out here. Available when ``create_upload_ticket`` is
+            listed, and then the way to open an issue with a long
+            description. At creation the text is new by definition, and a
             long one written into this argument is produced a token at a
             time with nothing to check it against -- the same failure
             ``content_base64`` has for attachments. The staged file travels
@@ -1997,11 +1999,13 @@ async def create_redmine_issue(
             each. Every item carries exactly one content source:
 
             - ``upload_id``: a file already staged with
-              ``create_upload_ticket``. **The way to send a file that lives
-              on the caller's own machine.** The caller POSTs the bytes to
-              the ticket's ``upload_url`` in one request, so they travel
-              from disk to this server directly and are never written into
-              a tool argument.
+              ``create_upload_ticket``, when ``create_upload_ticket`` is
+              listed: then it is the way to send a file that lives on the
+              caller's own machine. The caller POSTs the bytes to the
+              ticket's ``upload_url`` in one request, so they travel from
+              disk to this server directly and are never written into a
+              tool argument. Without it, a server running on the caller's
+              machine reads the file through ``file_path``.
             - ``source_url``: an HTTP(S) URL this server downloads from.
               Preferred whenever the file is already reachable at one,
               since it spares the caller the bytes entirely.
@@ -2672,11 +2676,13 @@ async def update_redmine_issue(
             each. Every item carries exactly one content source:
 
             - ``upload_id``: a file already staged with
-              ``create_upload_ticket``. **The way to send a file that lives
-              on the caller's own machine.** The caller POSTs the bytes to
-              the ticket's ``upload_url`` in one request, so they travel
-              from disk to this server directly and are never written into
-              a tool argument.
+              ``create_upload_ticket``, when ``create_upload_ticket`` is
+              listed: then it is the way to send a file that lives on the
+              caller's own machine. The caller POSTs the bytes to the
+              ticket's ``upload_url`` in one request, so they travel from
+              disk to this server directly and are never written into a
+              tool argument. Without it, a server running on the caller's
+              machine reads the file through ``file_path``.
             - ``source_url``: an HTTP(S) URL this server downloads from.
               Preferred whenever the file is already reachable at one,
               since it spares the caller the bytes entirely.
@@ -2729,7 +2735,8 @@ async def update_redmine_issue(
             with ``create_upload_ticket``, decoded as UTF-8. For when the
             text really is all new rather than edited: the content travels
             from disk to this server instead of through the conversation.
-            Mutually exclusive with the other two ways of setting it.
+            Available when ``create_upload_ticket`` is listed. Mutually
+            exclusive with the other two ways of setting it.
     """
 
     if _is_read_only_mode():
@@ -3601,11 +3608,15 @@ def _edit_issue_note_action(
         if given
     ]
     if not sources:
+        staged = (
+            "notes_upload_id for a note staged with create_upload_ticket, "
+            if _public_base_url() is not None
+            else ""
+        )
         return {
             "error": (
-                "action 'edit' needs the new text: notes, notes_upload_id "
-                "for a note staged with create_upload_ticket, or notes_edits "
-                "to change part of a long one in place."
+                f"action 'edit' needs the new text: notes, {staged}or "
+                "notes_edits to change part of a long one in place."
             )
         }
     if len(sources) > 1:
@@ -3769,7 +3780,8 @@ async def manage_issue_note(
             the note. Mutually exclusive with ``notes_upload_id``, and one
             of the two is required.
         notes_upload_id: Take the new note from a file staged with
-            ``create_upload_ticket``, decoded as UTF-8. **Prefer this for a
+            ``create_upload_ticket``, decoded as UTF-8. Available when
+            ``create_upload_ticket`` is listed, and then **preferred for a
             long note**: the text travels from disk to this server instead
             of being written out into this argument, which is slow for a
             long one and drops characters. The response then reports
