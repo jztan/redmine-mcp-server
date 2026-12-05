@@ -144,6 +144,19 @@ def _restore_mcp_transforms():
         mcp._transforms[:] = saved
 
 
+@pytest.fixture(autouse=True)
+def _reset_stdio_runtime():
+    """Forget a stdio run a test started (#480).
+
+    The flag is process-wide; left set, every later address check answers
+    "none" and URL-mode tests fail far from the cause.
+    """
+    yield
+    from redmine_mcp_server._env import _reset_stdio_runtime as _reset
+
+    _reset()
+
+
 @pytest.fixture
 def all_plugin_tools_visible():
     """Re-enable every plugin family on the shared FastMCP instance.

@@ -21,11 +21,13 @@ import os
 import fastmcp
 from fastmcp import FastMCP
 
+from ._address_visibility import ADDRESS_TAG
 from ._annotations import annotations_for
 from ._env import (
     _is_scope_enforcement_enabled,
     get_notification_budget,
     get_text_formatting,
+    mark_stdio_runtime,
 )
 from ._notification_budget import NotificationBudgetMiddleware
 from ._notifications_middleware import MailHintMiddleware
@@ -214,6 +216,19 @@ class _AnnotatingFastMCP(FastMCP):
             return register(annotations=annotations_for(fn.__name__), **kwargs)(fn)
 
         return decorator
+
+    async def run_stdio_async(self, *args, **kwargs):
+        """Serve over stdio, after hiding the tools that need an address.
+
+        ``mcp.run()`` with no transport, ``main.run_stdio()`` and
+        ``fastmcp run --transport stdio`` all land here, with or without
+        ``REDMINE_MCP_TRANSPORT=stdio``. Marking the process makes every
+        later address check answer "none", and the tools that hand out a URL
+        drop out of ``tools/list`` before any client connects (#480).
+        """
+        mark_stdio_runtime()
+        self.disable(tags={ADDRESS_TAG})
+        await super().run_stdio_async(*args, **kwargs)
 
 
 # This server never publishes list or resource changes, so it does not serve

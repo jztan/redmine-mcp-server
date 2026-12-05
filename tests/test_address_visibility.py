@@ -147,3 +147,57 @@ async def test_tool_carries_the_address_tag():
     enable_address_gated_tools(_server.mcp)
     tool = await _server.mcp.get_tool(TOOL)
     assert ADDRESS_TAG in tool.tags
+
+
+# --- stdio hook: any stdio start hides the tool -------------------------
+
+
+@pytest.fixture
+def stub_stdio_server(monkeypatch):
+    """Stop the real stdio loop; record that the parent's runner was reached."""
+    from unittest.mock import AsyncMock
+
+    import fastmcp
+
+    runner = AsyncMock()
+    monkeypatch.setattr(fastmcp.FastMCP, "run_stdio_async", runner)
+    monkeypatch.delenv("FASTMCP_TRANSPORT", raising=False)
+    monkeypatch.setattr(fastmcp.settings, "transport", "stdio")
+    return runner
+
+
+def test_mark_stdio_runtime_makes_is_stdio_true(no_address, monkeypatch):
+    from redmine_mcp_server._env import _is_stdio_transport, mark_stdio_runtime
+
+    monkeypatch.setenv("PUBLIC_HOST", "localhost")
+    assert _is_stdio_transport() is False
+    assert _public_base_url() == "http://localhost:8000"
+    mark_stdio_runtime()
+    assert _is_stdio_transport() is True
+    assert _public_base_url() is None
+
+
+@pytest.mark.asyncio
+async def test_run_stdio_async_hides_the_tool_before_serving(
+    no_address, monkeypatch, stub_stdio_server
+):
+    from redmine_mcp_server._env import _is_stdio_transport
+
+    monkeypatch.setenv("PUBLIC_HOST", "localhost")
+    apply_address_visibility(_server.mcp)
+    assert TOOL in await _listed()
+    await _server.mcp.run_stdio_async(show_banner=False)
+    stub_stdio_server.assert_awaited_once()
+    assert _is_stdio_transport() is True
+    assert TOOL not in await _listed()
+
+
+@pytest.mark.asyncio
+async def test_bare_run_defaults_route_through_the_hook(
+    no_address, monkeypatch, stub_stdio_server
+):
+    monkeypatch.setenv("PUBLIC_HOST", "localhost")
+    apply_address_visibility(_server.mcp)
+    await _server.mcp.run_async(show_banner=False)
+    stub_stdio_server.assert_awaited_once()
+    assert TOOL not in await _listed()
