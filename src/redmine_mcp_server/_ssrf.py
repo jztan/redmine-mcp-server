@@ -9,7 +9,7 @@ import logging
 import os
 import re
 import socket
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
 import httpx
@@ -40,6 +40,49 @@ def _allow_private_fetch_urls() -> bool:
     a localhost MCP gateway. Must never be set in production.
     """
     return _is_true_env("REDMINE_ALLOW_PRIVATE_FETCH_URLS", "false")
+
+
+_FETCH_ALLOWED_HOSTS_ENV = "REDMINE_MCP_FETCH_ALLOWED_HOSTS"
+
+
+def _fetch_allowed_hosts() -> Optional[FrozenSet[str]]:
+    """Hostnames ``source_url`` may fetch from, per the operator (#467).
+
+    ``None`` when unset or blank: any public host, as before. ``none`` gives
+    an empty set, which refuses every fetch. Otherwise a comma-separated
+    list of hostnames, lowercased for a case-insensitive exact match. No
+    wildcards, and a listed host still has to pass the private-address
+    check.
+    """
+    raw = (os.environ.get(_FETCH_ALLOWED_HOSTS_ENV) or "").strip()
+    if not raw:
+        return None
+    if raw.lower() == "none":
+        return frozenset()
+    return frozenset(h.strip().lower() for h in raw.split(",") if h.strip())
+
+
+def _fetch_disabled_message() -> str:
+    """The refusal for ``none``, naming only alternatives this server offers.
+
+    ``upload_id`` exists only when ``create_upload_ticket`` is listed, which
+    needs an HTTP address (#480).
+    """
+    from ._public_url import _public_base_url
+
+    base = (
+        "source_url is turned off on this server "
+        f"({_FETCH_ALLOWED_HOSTS_ENV}=none). "
+    )
+    if _public_base_url() is not None:
+        return base + (
+            "Send the file as content_base64, or stage it with "
+            "create_upload_ticket and pass the upload_id."
+        )
+    return base + (
+        "Send the file as content_base64, or file_path for a file the "
+        "server can read."
+    )
 
 
 def _is_ip_publicly_routable(ip: ipaddress._BaseAddress) -> bool:
@@ -223,7 +266,8 @@ def _validate_fetch_url(
     """Validate a URL for a single download hop.
 
     Checks scheme, rejects embedded credentials (which would leak on
-    redirect), resolves the hostname, and refuses non-public IPs.
+    redirect), checks the operator's host allow-list, resolves the
+    hostname, and refuses non-public IPs.
 
     Returns ``(error_dict_or_None, hostname, resolved_ip)``.
     """
@@ -245,6 +289,19 @@ def _validate_fetch_url(
         )
 
     hostname = parsed.hostname or ""
+    allowed = _fetch_allowed_hosts()
+    if allowed is not None and hostname.lower() not in allowed:
+        return (
+            {
+                "error": (
+                    f"Refused to fetch from '{hostname}': it is not in "
+                    f"{_FETCH_ALLOWED_HOSTS_ENV}."
+                )
+            },
+            None,
+            None,
+        )
+
     safe, ssrf_err, resolved_ip = _is_hostname_safe_for_fetch(hostname)
     if not safe:
         return (
@@ -261,8 +318,11 @@ async def _download_file_url(
     """Download a file from an HTTP(S) URL with SSRF + size protections.
 
     Defenses (in order):
+    - ``REDMINE_MCP_FETCH_ALLOWED_HOSTS=none`` refuses every fetch.
     - Only http/https schemes accepted.
     - URLs with embedded credentials are refused (would leak on redirect).
+    - With a ``REDMINE_MCP_FETCH_ALLOWED_HOSTS`` list, each hop's hostname
+      must be on it (exact, case-insensitive) before any DNS lookup.
     - Each URL hop is DNS-resolved and rejected if any resolved IP is
       private/loopback/link-local/reserved (blocks AWS/GCP/Azure metadata
       services, RFC1918 networks, and localhost). Override for dev only:
@@ -293,6 +353,9 @@ async def _download_file_url(
 
     def _err(msg: str) -> Tuple[bytes, Optional[str], Dict[str, Any]]:
         return b"", None, {"error": msg}
+
+    if _fetch_allowed_hosts() == frozenset():
+        return _err(_fetch_disabled_message())
 
     current_url = source_url
     # Initial scheme + credentials check before even attempting DNS.
