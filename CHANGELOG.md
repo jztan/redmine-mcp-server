@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The fastmcp floor is now 4.2.6, the first release without authlib, and the
   authlib security constraint it needed is gone
   ([#487](https://github.com/jztan/redmine-mcp-server/issues/487)).
+- `create_upload_ticket` is listed only when the server has an HTTP address
+  a caller could send a file to (a non-empty `PUBLIC_HOST`, or a routable
+  `SERVER_HOST`). Over stdio, including a bare `mcp.run()` without
+  `REDMINE_MCP_TRANSPORT=stdio`, or over HTTP without such an address, it no
+  longer appears in `tools/list`, and the tools and errors that pointed at it
+  name `file_path` or inline content instead
+  ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).
 
 ### Fixed
 - In the `oauth` and `oauth-proxy` modes, a client that requested no scopes
@@ -26,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `INSUFFICIENT_SCOPE` error carries the same sentence: request the scopes in
   `scopes_supported`, then sign in again
   ([#487](https://github.com/jztan/redmine-mcp-server/issues/487)).
+- An empty `PUBLIC_HOST=` (an env-file line with no value) made download and
+  upload URLs point at `http://:8000`. It now counts as unset, and
+  surrounding spaces are stripped
+  ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).
+
+### Contributors
+- @mliebischer, reported that `create_upload_ticket` was offered where it
+  could not work
+  ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).
 
 ## [2.25.0] - 2026-12-04
 ### Added

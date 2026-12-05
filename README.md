@@ -675,7 +675,7 @@ Claude Desktop, Codex CLI, Kiro and other command-based clients:
 }
 ```
 
-Without an HTTP server there are no URLs to hand out, so `get_redmine_attachment` returns a local `file_path` and `create_upload_ticket` declines; attach local files with `file_path` instead (allowed folders: `ATTACHMENTS_DIR` plus `REDMINE_MCP_UPLOAD_FILE_ROOTS`). Set `ATTACHMENTS_DIR` to an absolute path: the default `./attachments` is relative to the folder the client starts the server in, which is often the project you have open.
+Without an HTTP server there are no URLs to hand out, so `get_redmine_attachment` returns a local `file_path` and `create_upload_ticket` is not listed; attach local files with `file_path` instead (allowed folders: `ATTACHMENTS_DIR` plus `REDMINE_MCP_UPLOAD_FILE_ROOTS`). Set `ATTACHMENTS_DIR` to an absolute path: the default `./attachments` is relative to the folder the client starts the server in, which is often the project you have open.
 
 ### Testing Your Setup
 
@@ -719,7 +719,7 @@ Tools for a Redmine plugin written in house can be added from a separate package
 
 A deployment can expose a subset of these with `REDMINE_MCP_ALLOW_TOOLS`; everything else disappears from `tools/list` and is refused by `call_tool`.
 
-This MCP server provides 53 core tools for interacting with Redmine, plus 16 plugin tools that are listed only when the matching `REDMINE_*_ENABLED` flag is set (69 in total), and 1 operator tool exposed by `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true` (maximum of 70). A client connected to a vanilla Redmine sees just the 53 core tools. For full documentation of every tool, see the [Tool Reference](./docs/tool-reference.md).
+This MCP server provides 53 core tools for interacting with Redmine, plus 16 plugin tools that are listed only when the matching `REDMINE_*_ENABLED` flag is set (69 in total), and 1 operator tool exposed by `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true` (maximum of 70). A client connected to a vanilla Redmine sees just the 53 core tools. One of them, `create_upload_ticket`, is listed only when the server has an HTTP address to receive files at (`PUBLIC_HOST` or a routable `SERVER_HOST`, not stdio). For full documentation of every tool, see the [Tool Reference](./docs/tool-reference.md).
 
 **Core tools (53, always available):** Project Management (10), Issue Operations (13), Time Tracking (4), Discovery / Enumeration (7), Search & Wiki (2), News (4), File Operations (5), Gantt (1), Interactive Apps (6), Meta (1).
 

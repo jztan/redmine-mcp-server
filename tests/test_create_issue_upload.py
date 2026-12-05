@@ -277,6 +277,12 @@ def _signed_in_as(user_id):
 class TestSomeoneElsesUpload:
     """A staged file belongs to the caller who created its ticket."""
 
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     @pytest.mark.asyncio
     async def test_it_reads_as_unknown_and_nothing_is_created(self, attachments_dir):
         upload_id = _stage(b"<p>Nicht deins.</p>", owner="redmine-user:5")

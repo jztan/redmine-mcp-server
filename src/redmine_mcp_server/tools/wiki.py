@@ -577,20 +577,22 @@ async def manage_redmine_wiki_page(
             Requires the ``edit_wiki_pages`` permission on the project.
             Maximum 10 items, 50 MiB each. Each item needs exactly ONE
             source key: ``upload_id`` (a file staged with
-            ``create_upload_ticket``), ``source_url`` (an HTTP(S) URL the
-            server fetches), ``content_base64``, or ``file_path`` (a path
-            read on **this server's own** filesystem, inside
-            ``ATTACHMENTS_DIR`` or a directory listed in
-            ``REDMINE_MCP_UPLOAD_FILE_ROOTS``). A file on the caller's own
-            machine goes through ``upload_id``: the caller POSTs it to the
+            ``create_upload_ticket``, when ``create_upload_ticket`` is
+            listed), ``source_url`` (an HTTP(S) URL the server fetches),
+            ``content_base64``, or ``file_path`` (a path read on **this
+            server's own** filesystem, inside ``ATTACHMENTS_DIR`` or a
+            directory listed in ``REDMINE_MCP_UPLOAD_FILE_ROOTS``). A file on
+            the caller's own machine goes through ``upload_id`` when
+            ``create_upload_ticket`` is listed: the caller POSTs it to the
             ticket's ``upload_url``, so the bytes never pass through the
-            model. ``source_url`` is preferable where the file is already
-            at a URL. ``content_base64`` is for small content the caller
-            generated, and should carry ``sha256``, since a payload of any
-            length is written out by the model itself. Optional per item:
+            model; otherwise, with the server on the caller's machine, through
+            ``file_path``. ``source_url`` is preferable where the file is
+            already at a URL. ``content_base64`` is for small content the
+            caller generated, and should carry ``sha256``, since a payload of
+            any length is written out by the model itself. Optional per item:
             ``filename`` (required with ``content_base64``), ``sha256``,
-            ``size_bytes``, ``content_type``, ``description``. Ignored by
-            the other actions.
+            ``size_bytes``, ``content_type``, ``description``. Ignored by the
+            other actions.
         expected_version: The ``version`` the page had when the caller read
             it, for ``update``. Redmine refuses the write with an edit
             conflict when the page has moved on since, where it would
@@ -611,8 +613,9 @@ async def manage_redmine_wiki_page(
             ``text_upload_id``.
         text_upload_id: Take the whole page from a file staged with
             ``create_upload_ticket``, decoded as UTF-8, for ``create`` and
-            ``update``. For a long page that really is all new. Mutually
-            exclusive with ``text`` and ``text_edits``.
+            ``update``. For a long page that really is all new. Available
+            when ``create_upload_ticket`` is listed. Mutually exclusive with
+            ``text`` and ``text_edits``.
 
     Returns:
         ``list``: list of page metadata dicts (no body text).

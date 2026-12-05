@@ -998,6 +998,12 @@ class TestStagedUploadReaders:
     bytes that are not text.
     """
 
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     @pytest.fixture
     def attachments_dir(self, tmp_path, monkeypatch):
         path = tmp_path / "attachments"

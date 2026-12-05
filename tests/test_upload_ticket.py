@@ -628,6 +628,12 @@ class TestUploadIdAsContentSource:
 
 @pytest.mark.unit
 class TestIntegrityVerification:
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     def test_matching_checksum_passes(self):
         payload = b"the bytes that were meant"
 
@@ -734,6 +740,12 @@ class TestCreateUploadTicketTool:
 
 @pytest.mark.unit
 class TestBase64Cap:
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     @pytest.mark.asyncio
     async def test_cap_points_at_the_upload_route(self, monkeypatch):
         import base64
@@ -822,6 +834,12 @@ def public_address(monkeypatch):
 
 @pytest.mark.unit
 class TestStagedUploadOwner:
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     def test_the_record_names_the_owner(self, attachments_dir):
         issued = _upload_store.create_ticket(filename="a.txt", owner="redmine-user:5")
 

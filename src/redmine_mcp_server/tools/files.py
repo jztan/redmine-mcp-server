@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from redminelib.exceptions import ResourceNotFoundError
 
+from .._address_visibility import ADDRESS_TAG
 from .._cleanup import _ensure_cleanup_started
 from .._caller import (
     identity_expected,
@@ -264,14 +265,30 @@ async def _resolve_upload_content(
                 "error": (
                     f"File too large for content_base64: "
                     f"{len(content_bytes)} bytes exceeds the {cap}-byte "
-                    "limit for this source. Send it with create_upload_ticket "
-                    "and the upload_url instead -- the bytes go straight from "
-                    "disk to this server, so nothing has to be encoded into "
-                    "the conversation."
+                    f"limit for this source. {_off_conversation_route()}"
                 )
             },
         )
     return content_bytes, explicit, None
+
+
+def _off_conversation_route() -> str:
+    """How to send a file without writing its bytes into the conversation.
+
+    The ticket route needs an address to POST to; without one (#480) the
+    tool is not even listed, so name ``file_path`` instead.
+    """
+    if _public_base_url() is not None:
+        return (
+            "Send it with create_upload_ticket and the upload_url instead: "
+            "the bytes go straight from disk to this server, so nothing has "
+            "to be encoded into the conversation."
+        )
+    return (
+        "Pass file_path instead if this server runs on your machine and the "
+        "file is inside its upload roots: the bytes are read from disk, so "
+        "nothing has to be encoded into the conversation."
+    )
 
 
 def _verify_integrity(
@@ -314,8 +331,7 @@ def _verify_integrity(
                     f"sha256 mismatch: declared {wanted}, received {actual}. "
                     "The content did not arrive intact -- for a base64 payload "
                     "this usually means it was truncated or garbled on the way "
-                    "in. Send the file with create_upload_ticket instead, which "
-                    "does not route the bytes through the conversation."
+                    f"in. {_off_conversation_route()}"
                 )
             }
 
@@ -421,48 +437,9 @@ def _file_to_dict(file_obj: Any) -> Dict[str, Any]:
     }
 
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0"}
-
-
-def _public_base_url() -> Optional[str]:
-    """This server's externally reachable origin, or ``None`` when it has none.
-
-    An explicit ``PUBLIC_HOST`` always wins -- it is the operator saying the
-    server is reachable there, as in a Docker port-forward where localhost
-    really does work. Otherwise ``SERVER_HOST`` promotes only when it names
-    something other than a bind address (it is commonly ``0.0.0.0``, which is
-    not reachable as a URL). ``None`` means stdio-style deployment: there is
-    no URL to hand anyone, so callers fall back to a local file path.
-
-    Under ``REDMINE_MCP_TRANSPORT=stdio`` the answer is always ``None``, even
-    with ``PUBLIC_HOST`` set: no HTTP server is listening, so a URL built
-    from it would lead nowhere.
-
-    Scheme: explicit ``PUBLIC_SCHEME`` wins; otherwise port 443 implies a
-    TLS-terminating proxy upstream (#252). Default ports are omitted so the
-    URL survives that proxy.
-    """
-    if _is_stdio_transport():
-        return None
-    public_host_env = os.environ.get("PUBLIC_HOST")
-    server_host_env = os.environ.get("SERVER_HOST")
-    if public_host_env is not None:
-        public_host = public_host_env
-    elif server_host_env and server_host_env not in _LOOPBACK_HOSTS:
-        public_host = server_host_env
-    else:
-        return None
-
-    public_port = os.getenv("PUBLIC_PORT", os.getenv("SERVER_PORT", "8000"))
-    public_scheme = os.getenv("PUBLIC_SCHEME") or (
-        "https" if public_port == "443" else "http"
-    )
-    default_port = {"http": "80", "https": "443"}.get(public_scheme)
-    netloc = (
-        public_host if public_port == default_port else f"{public_host}:{public_port}"
-    )
-    return f"{public_scheme}://{netloc}"
-
+# Re-exported: the helper lives in _public_url so modules outside tools/ can
+# read it without importing (and so registering) every tool.
+from .._public_url import _LOOPBACK_HOSTS, _public_base_url  # noqa: E402,F401
 
 _ATTACHMENT_MAX_DOWNLOAD_BYTES_DEFAULT = 200 * 1024 * 1024  # 200 MB
 
@@ -484,14 +461,14 @@ async def get_redmine_attachment(
     absolute local file path (in stdio mode). The caller does not need to
     know which mode is active.
 
-    **HTTP mode** (any explicit ``PUBLIC_HOST``, or a non-loopback
+    **HTTP mode** (any non-empty ``PUBLIC_HOST``, or a non-loopback
     ``SERVER_HOST``): Returns a dict with ``uri``, ``uri_type: "http"``,
     filename, content_type, size, expires_at, and attachment_id. An
     explicit ``PUBLIC_HOST=localhost`` also selects this mode so Docker
     port-forwarded deployments produce a URL the host can reach.
 
-    **stdio mode** (``REDMINE_MCP_TRANSPORT=stdio``, neither variable set,
-    or only ``SERVER_HOST`` set to a loopback bind address):
+    **stdio mode** (any stdio start, neither variable set, or only
+    ``SERVER_HOST`` set to a loopback bind address):
     Returns a dict with ``file_path`` (absolute), ``uri_type: "file"``,
     filename, content_type, size, expires_at, and attachment_id.
     The path can be passed directly to Claude Code's ``Read`` tool or pdf-mcp.
@@ -648,7 +625,8 @@ async def get_redmine_attachment(
                 return {"error": f"Failed to save metadata: {exc}"}
 
             # Mode detection:
-            # - Explicit PUBLIC_HOST always selects HTTP mode (respect user
+            # - Any stdio start selects file mode, whatever the hosts say.
+            # - A non-empty PUBLIC_HOST selects HTTP mode (respect user
             #   intent, e.g. Docker port-forward where localhost is reachable
             #   on the host).
             # - Otherwise, SERVER_HOST promotes to HTTP mode only when it
@@ -760,7 +738,7 @@ def list_files(
         )
 
 
-@mcp.tool()
+@mcp.tool(tags={ADDRESS_TAG})
 async def create_upload_ticket(
     filename: Optional[str] = None,
     content_type: Optional[str] = None,
@@ -802,10 +780,11 @@ async def create_upload_ticket(
     Returns:
         ``{upload_url, upload_id, ticket, filename, expires_at, max_bytes}``,
         or ``{"error": ...}`` when this server has no address a caller could
-        POST to -- ``REDMINE_MCP_TRANSPORT=stdio``, or a stdio-style
-        deployment with neither ``PUBLIC_HOST`` nor a routable
-        ``SERVER_HOST``. There, a file the server can already read is
-        reachable through ``file_path`` instead.
+        POST to -- any stdio start, or a deployment with neither a non-empty
+        ``PUBLIC_HOST`` nor a routable ``SERVER_HOST``. There the tool is
+        not listed at all (#480); this error is for direct callers, and a
+        file the server can already read is reachable through ``file_path``
+        instead.
 
     Args:
         filename: Name the attachment should get. Optional here and
@@ -874,11 +853,13 @@ async def upload_file(
 
     **Content sources — provide exactly ONE of:**
 
-    - ``upload_id``: a file already staged with ``create_upload_ticket``.
-      **The way to send a file that lives on the caller's own machine.**
-      The caller POSTs the bytes to the ticket's ``upload_url`` in one
-      HTTP request, so they travel from disk to this server directly and
-      are never written into a tool argument.
+    - ``upload_id``: a file already staged with ``create_upload_ticket``,
+      when ``create_upload_ticket`` is listed: then it is the way to send a
+      file that lives on the caller's own machine. The caller POSTs the
+      bytes to the ticket's ``upload_url`` in one HTTP request, so they
+      travel from disk to this server directly and are never written into a
+      tool argument. Without it (stdio, or no public address), a server
+      running on the caller's machine reads the file through ``file_path``.
     - ``source_url``: an HTTP(S) URL the server will download from.
       Preferred whenever the file is already reachable at one — chaining
       from another MCP tool that returns a download URL, a file on the
@@ -914,8 +895,9 @@ async def upload_file(
             Required when using ``content_base64``. Optional with
             ``source_url`` — if omitted, inferred from the URL path.
             Always prefer passing an explicit filename.
-        upload_id: A file staged with ``create_upload_ticket``. Mutually
-            exclusive with the other three sources.
+        upload_id: A file staged with ``create_upload_ticket``, when
+            ``create_upload_ticket`` is listed. Mutually exclusive with the
+            other three sources.
         content_base64: File content encoded as a base64 string. Mutually
             exclusive with the other three sources.
         source_url: HTTP(S) URL to download the file from. Mutually
@@ -948,6 +930,7 @@ async def upload_file(
         ... )
 
         >>> # From a file on the caller's own machine
+        >>> # (when ``create_upload_ticket`` is listed)
         >>> ticket = await create_upload_ticket(filename="report.pdf")
         >>> # the caller then sends the bytes itself, in one request:
         >>> #   curl -H "X-Upload-Ticket: TICKET" --data-binary @report.pdf URL

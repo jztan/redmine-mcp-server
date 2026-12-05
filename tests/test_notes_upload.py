@@ -116,6 +116,12 @@ class TestStagedNote:
 
 @pytest.mark.unit
 class TestTheTwoSources:
+    @pytest.fixture(autouse=True)
+    def _with_address(self, monkeypatch):
+        # These pin the wording a server with an HTTP address gives; the
+        # unit environment has none (#480).
+        monkeypatch.setenv("PUBLIC_HOST", "mcp.example.com")
+
     @pytest.mark.asyncio
     async def test_both_at_once_are_refused(self, attachments_dir, mock_redmine):
         upload_id = _stage(b"<p>aus der Datei</p>")

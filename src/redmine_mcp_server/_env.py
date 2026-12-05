@@ -290,6 +290,10 @@ def get_transport() -> str:
     Claude Desktop, Codex CLI and Kiro configure without a bridge. Any other
     value refuses to start rather than falling back to HTTP, so a typo does
     not leave the client waiting on a server it never reaches.
+
+    Reads the env var only, unlike :func:`_is_stdio_transport`, which also
+    honours a stdio run that has already started. Its one caller,
+    ``main()``, runs before any run can start, so the two agree there.
     """
     value = os.getenv("REDMINE_MCP_TRANSPORT", "").strip().lower() or "http"
     if value not in TRANSPORTS:
@@ -300,8 +304,32 @@ def get_transport() -> str:
     return value
 
 
+# Set by the server's run_stdio_async hook: a run can choose stdio without
+# the env var (a bare mcp.run() defaults to it, as does
+# ``fastmcp run --transport stdio``), and then there is no URL either.
+_STDIO_RUNTIME = False
+
+
+def mark_stdio_runtime() -> None:
+    """Record that this process is serving MCP over stdio (#480)."""
+    global _STDIO_RUNTIME
+    _STDIO_RUNTIME = True
+
+
+def _reset_stdio_runtime() -> None:
+    """Forget :func:`mark_stdio_runtime` (tests)."""
+    global _STDIO_RUNTIME
+    _STDIO_RUNTIME = False
+
+
 def _is_stdio_transport() -> bool:
-    """True when the server runs over stdio and so has no URL of its own."""
+    """True when the server runs over stdio and so has no URL of its own.
+
+    Either the env var says so, or a stdio run has started in this process
+    (:func:`mark_stdio_runtime`).
+    """
+    if _STDIO_RUNTIME:
+        return True
     return os.getenv("REDMINE_MCP_TRANSPORT", "").strip().lower() == "stdio"
 
 
