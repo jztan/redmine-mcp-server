@@ -36,12 +36,20 @@ def _integration_run() -> bool:
 # load_dotenv() a no-op for them. Empty strings read as "unconfigured" by both
 # _build_legacy_client() and the /health probe (all checks are truthy tests),
 # which is exactly what the unit tests assume.
+#
+# The address and transport vars get the same treatment, so whether
+# create_upload_ticket is listed (#480) and what URLs look like do not depend
+# on the PUBLIC_HOST/SERVER_HOST in a developer's .env. A blank PUBLIC_HOST
+# reads as unset; tests that need an address set one themselves.
 if not _integration_run():
     for _var in (
         "REDMINE_URL",
         "REDMINE_API_KEY",
         "REDMINE_USERNAME",
         "REDMINE_PASSWORD",
+        "PUBLIC_HOST",
+        "SERVER_HOST",
+        "REDMINE_MCP_TRANSPORT",
     ):
         os.environ[_var] = ""
 
@@ -142,13 +150,17 @@ def all_plugin_tools_visible():
 
     Importing ``redmine_mcp_server.main`` applies plugin visibility with the
     unit-suite environment (all flags off), which hides plugin tools from
-    ``list_tools()``. Tests that enumerate the full surface use this fixture
+    ``list_tools()``, and with no address configured it hides
+    ``create_upload_ticket`` too. Tests that enumerate the full surface use
+    this fixture
     so their result does not depend on which test imported main first.
     """
     from redmine_mcp_server import server as _server
+    from redmine_mcp_server._address_visibility import enable_address_gated_tools
     from redmine_mcp_server._plugin_visibility import enable_all_plugin_tools
 
     enable_all_plugin_tools(_server.mcp)
+    enable_address_gated_tools(_server.mcp)
     yield
 
 

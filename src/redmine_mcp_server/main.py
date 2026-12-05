@@ -44,6 +44,7 @@ from ._mount import (  # noqa: E402
 logger = logging.getLogger(__name__)
 
 from ._env import get_extension_modules, get_transport  # noqa: E402
+from ._address_visibility import apply_address_visibility  # noqa: E402
 from ._plugin_visibility import apply_plugin_visibility, plugin_tag  # noqa: E402
 from ._delete_guard_middleware import DeleteGuardMiddleware  # noqa: E402
 from ._tool_allow_list import (  # noqa: E402
@@ -297,6 +298,10 @@ if _hidden:
         "Plugin tool families hidden from tools/list (flag off): %s",
         ", ".join(_hidden),
     )
+
+# Hide create_upload_ticket when there is no address to POST a file to
+# (#480). The stdio hook in server.py repeats this for any stdio start.
+ADDRESS_VISIBLE = apply_address_visibility(mcp)
 
 # Narrow the surface to REDMINE_MCP_ALLOW_TOOLS, if configured. Middleware
 # rather than a visibility pass, so it filters whatever list the framework
