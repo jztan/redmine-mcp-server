@@ -1376,7 +1376,7 @@ Creates a new issue in the specified project. Blocked when `REDMINE_MCP_READ_ONL
 - `project_id` (integer, required): Target project ID
 - `subject` (string, required): Issue subject/title
 - `description` (string, optional): Issue description. Default: `""`. Mutually exclusive with `description_upload_id`.
-- `description_upload_id` (string, optional): Take the whole description from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8. **The way to open an issue with a long description.**
+- `description_upload_id` (string, optional): Take the whole description from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8. When `create_upload_ticket` is listed, the way to open an issue with a long description.
 - `fields` (object|string, optional): Additional Redmine fields as:
   - an object (`{"priority_id": 3, "tracker_id": 1}`), or
   - a serialized JSON object string (for MCP clients that pass string payloads)
@@ -1387,7 +1387,7 @@ Creates a new issue in the specified project. Blocked when `REDMINE_MCP_READ_ONL
   - Exactly ONE source key:
     - `content_base64` (string): Raw file bytes encoded as base64. `filename` is required when using this source.
     - `source_url` (string): HTTP(S) URL the server fetches. Filename is derived from the URL or `Content-Disposition` if omitted.
-    - `upload_id` (string): A file staged with `create_upload_ticket`. **The way to send a file that lives on the caller's own machine** — the caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
+    - `upload_id` (string): A file staged with `create_upload_ticket`, when it is listed: then the way to send a file that lives on the caller's own machine. The caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
     - `file_path` (string): Absolute path to a file already on the server. Must be inside `ATTACHMENTS_DIR` or a directory listed in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. Filename is derived from the path if omitted. The path is resolved on the server's own filesystem. Where the server runs on the caller's machine that includes the caller's own files, and this source costs no tokens; over HTTP the two are different hosts, and no value of `REDMINE_MCP_UPLOAD_FILE_ROOTS` can bridge the gap — such a file travels as `content_base64` or `source_url`, neither of which needs roots configured.
   - `filename` (string, optional): Name the attachment will have in Redmine. Required for `content_base64`; derived for other sources when omitted.
   - `sha256` (string, optional) / `size_bytes` (integer, optional): what the caller meant to send. Checked after the content is resolved and before anything reaches Redmine; a mismatch refuses the whole call. Worth passing with `content_base64`, whose payload is written out by the model and can arrive mangled.
@@ -1498,7 +1498,7 @@ Updates an existing issue with the provided fields. Blocked when `REDMINE_MCP_RE
   - Exactly ONE source key:
     - `content_base64` (string): Raw file bytes encoded as base64. `filename` is required when using this source.
     - `source_url` (string): HTTP(S) URL the server fetches. Filename is derived from the URL or `Content-Disposition` if omitted.
-    - `upload_id` (string): A file staged with `create_upload_ticket`. **The way to send a file that lives on the caller's own machine** — the caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
+    - `upload_id` (string): A file staged with `create_upload_ticket`, when it is listed: then the way to send a file that lives on the caller's own machine. The caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
     - `file_path` (string): Absolute path to a file already on the server. Must be inside `ATTACHMENTS_DIR` or a directory listed in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. Filename is derived from the path if omitted. The path is resolved on the server's own filesystem. Where the server runs on the caller's machine that includes the caller's own files, and this source costs no tokens; over HTTP the two are different hosts, and no value of `REDMINE_MCP_UPLOAD_FILE_ROOTS` can bridge the gap — such a file travels as `content_base64` or `source_url`, neither of which needs roots configured.
   - `filename` (string, optional): Name the attachment will have in Redmine. Required for `content_base64`; derived for other sources when omitted.
   - `sha256` (string, optional) / `size_bytes` (integer, optional): what the caller meant to send. Checked after the content is resolved and before anything reaches Redmine; a mismatch refuses the whole call. Worth passing with `content_base64`, whose payload is written out by the model and can arrive mangled.
@@ -1852,7 +1852,7 @@ Edit text or toggle privacy of a Redmine journal entry (issue note). `get_privat
 - `action` (string, required): Allowed: `edit`, `set_private`
 - `journal_id` (integer, required): ID of the journal entry (from `get_redmine_issue` with `include_journals=true`). Each journal in that response also carries `notes_sha256`, the digest of its raw notes, for `notes_expected_sha256`
 - `notes` (string): New notes text (may be empty to clear). For `action="edit"`, one of `notes` or `notes_upload_id` is required and they are mutually exclusive
-- `notes_upload_id` (string, optional): Take the new note from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8. **Prefer this for a long note** — the text goes from disk to the server instead of being written out into the tool argument, which is slow for a long one and drops characters. The response then carries `notes_length` and `notes_sha256` instead of the note itself, since echoing it back would put the whole thing in the conversation anyway
+- `notes_upload_id` (string, optional): Take the new note from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8. When `create_upload_ticket` is listed, **prefer this for a long note**: the text goes from disk to the server instead of being written out into the tool argument, which is slow for a long one and drops characters. The response then carries `notes_length` and `notes_sha256` instead of the note itself, since echoing it back would put the whole thing in the conversation anyway
 - `notes_edits` (list, optional): Change part of a long note in place: `{find, replace}` pairs applied in order on the server. Each `find` must occur **exactly once** in the note as it stands after the preceding edits; zero matches or several refuse the whole call and write nothing. **Requires `issue_id`.** Mutually exclusive with `notes` and `notes_upload_id`
 - `notes_expected_sha256` (string, optional): the digest the note had when it was read. **Echo back the `notes_sha256` each journal carries** — do not hash the `notes` you read, they are wrapped in boundary tags whose id changes per call. Checked before any edit; a mismatch refuses the call rather than overwriting whatever changed in between
 - `issue_id` (integer, optional): the issue the journal belongs to. **Required with `notes_edits` and ignored otherwise** — patching reads the note first, and Redmine offers no endpoint for a single journal, so it can only be read through its issue. A `journal_id` that is not among that issue's visible journals is refused and nothing is written
@@ -2477,7 +2477,7 @@ List, get, create, update, delete, or rename a Redmine wiki page. Replaces `list
 - `redirect_existing_links` (boolean, optional): When `true` (default), `rename` creates a `WikiRedirect` from the old title to the new title
 - `uploads` (list, optional): Files to attach to the page on `create` and `update`. Requires the `edit_wiki_pages` permission on the project. Maximum 10 items. Each item is an object with:
   - Exactly ONE source key:
-    - `upload_id` (string): A file staged with `create_upload_ticket`. **The way to send a file that lives on the caller's own machine** — the caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
+    - `upload_id` (string): A file staged with `create_upload_ticket`, when it is listed: then the way to send a file that lives on the caller's own machine. The caller POSTs the bytes to the ticket's `upload_url` in one request, so they go from disk to the server directly and are never written into a tool argument. Filename defaults to the one the ticket was created with. Only the caller who created the ticket can name it here; to anyone else it reads as an unknown id.
     - `source_url` (string): HTTP(S) URL the server fetches. Filename is derived from the URL or `Content-Disposition` if omitted.
     - `content_base64` (string): Raw file bytes encoded as base64. `filename` is required when using this source. For small content the caller **generated**, not for a file on disk: the payload is written out character by character by the model and a long one does not reliably survive that. Pass `sha256` with it.
     - `file_path` (string): Absolute path to a file already on the server. Must be inside `ATTACHMENTS_DIR` or a directory listed in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. Filename is derived from the path if omitted. The path is resolved on the server's own filesystem, so it reaches the caller's own files only where the server runs on the caller's machine; against a server on a different host it cannot, whatever the roots are set to.
@@ -2487,7 +2487,7 @@ List, get, create, update, delete, or rename a Redmine wiki page. Replaces `list
   - `description` (string, optional): Human-readable description for the attachment.
 - `expected_version` (integer, optional): The `version` the page had when the caller read it, for an `update` that changes the text. Redmine answers a stale one with an edit conflict, where the write would otherwise overwrite the other edit silently. Pass it whenever the new text was derived from a page read earlier. With `text_edits` a page that has moved on is refused before anything is sent. Ignored on an attachment-only `update` and by the other actions: Redmine checks the version only when the text changes, and an attachment-only `update` and a `rename` already send the version they read along with the text they echo back.
 - `text_edits` (list, optional): Change part of a long page in place, for `update`: `{"find": ..., "replace": ...}` pairs applied in order on the server. **Prefer this to `text` for a long page**, which would otherwise be written out in full into the tool argument. Each `find` must occur exactly once in the page as it stands after the preceding edits; zero matches or several refuse the whole call and change nothing. Line endings are normalized for matching and the page's own convention is restored on the way out. The write carries the version that was patched, so an edit landing in between is an edit conflict. Mutually exclusive with `text` and `text_upload_id`.
-- `text_upload_id` (string, optional): Take the whole page from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8, for `create` and `update`. For a long page that really is all new. Mutually exclusive with `text` and `text_edits`.
+- `text_upload_id` (string, optional): Take the whole page from a file staged with [`create_upload_ticket`](#create_upload_ticket), decoded as UTF-8, for `create` and `update`. For a long page that really is all new, when `create_upload_ticket` is listed. Mutually exclusive with `text` and `text_edits`.
 
 **Returns:**
 - `list`: array of page metadata dicts (`title`, `version`, `parent_title` if present, `created_on`, `updated_on`) — no body text
@@ -2769,7 +2769,9 @@ Reserve a slot for a file on the caller's own machine and return the URL to send
 - `filename` (string, optional): Name the attachment should get. Overridable later, but passing it now keeps the staged file recognisable.
 - `content_type` (string, optional): MIME type recorded with the staged file.
 
-**Returns:** `{upload_url, upload_id, ticket, filename, expires_at, max_bytes}`, or `{"error": ...}` when the server has no publicly reachable address (`REDMINE_MCP_TRANSPORT=stdio`, or neither `PUBLIC_HOST` nor a routable `SERVER_HOST`) and therefore no URL to hand out, or when it cannot identify the caller to bind the slot to (see the notes below).
+**Listed only when the server has an HTTP address** a caller can send the file to: a non-empty `PUBLIC_HOST`, or a routable `SERVER_HOST`. Over stdio (any stdio start, with or without `REDMINE_MCP_TRANSPORT=stdio`) or over HTTP without such an address, the tool is not in `tools/list`; a server on the caller's machine reads local files through `file_path` instead.
+
+**Returns:** `{upload_url, upload_id, ticket, filename, expires_at, max_bytes}`, or `{"error": ...}` for a direct caller when the server has no publicly reachable address (any stdio start, or neither a non-empty `PUBLIC_HOST` nor a routable `SERVER_HOST`) and therefore no URL to hand out, or when it cannot identify the caller to bind the slot to (see the notes below).
 
 **Flow:**
 1. Call `create_upload_ticket`.
@@ -2797,7 +2799,7 @@ Upload a file to a Redmine project's Files section. Uses Redmine's standard two-
 This is the project's document store, not an attachment on something. To attach a file to an issue, pass `uploads` to `create_redmine_issue` or `update_redmine_issue`; to a wiki page, pass `uploads` to `manage_redmine_wiki_page`. All three take the same content sources as this tool.
 
 **Provide exactly ONE of `upload_id`, `source_url`, `content_base64`, or `file_path`:**
-- `upload_id` (string) — a file staged with `create_upload_ticket`. **The way to send a file that lives on the caller's own machine**; the bytes never enter a tool argument. Only the caller who created the ticket can name it.
+- `upload_id` (string): a file staged with `create_upload_ticket`, when it is listed: then the way to send a file that lives on the caller's own machine; the bytes never enter a tool argument. Only the caller who created the ticket can name it.
 - `source_url` (string) — the server downloads from an HTTP(S) URL. Preferred whenever the file is already reachable at one, including chaining from another MCP tool that returns a download URL, since it spares the caller the bytes entirely.
 - `content_base64` (string) — raw file bytes encoded as base64. For content the caller **generated** and that is small: a short CSV, an SVG, a note. Not for a file on disk — the payload is written out by the model itself. Pass `sha256` with it.
 - `file_path` (string): a path read on **this server's own** filesystem, inside `ATTACHMENTS_DIR` or a directory listed in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. Filename is derived from the path if `filename` is omitted. It reaches the caller's own files only where the server runs on the caller's machine; against a server on a different host a caller-side path cannot be read, whatever the roots are set to.
@@ -2896,7 +2898,7 @@ Download a Redmine attachment and return a usable reference to it. Works in both
 }
 ```
 
-**Returns (stdio mode** — `REDMINE_MCP_TRANSPORT=stdio`, or neither `PUBLIC_HOST` nor a non-loopback `SERVER_HOST` set):
+**Returns (stdio mode:** any stdio start, or neither a non-empty `PUBLIC_HOST` nor a non-loopback `SERVER_HOST` set):
 ```json
 {
     "file_path": "/absolute/local/path/uuid/document.pdf",
@@ -2912,8 +2914,8 @@ Download a Redmine attachment and return a usable reference to it. Works in both
 Callers distinguish the two shapes via `uri_type`: `"http"` or `"file"`. Per the #109 wrap policy, `filename` is structured metadata and is returned verbatim (not wrapped in `<insecure-content>` tags).
 
 **Mode detection (post-#105):**
-- **`REDMINE_MCP_TRANSPORT=stdio`** always selects stdio mode, even with `PUBLIC_HOST` set: no HTTP server is running to serve the URL.
-- An **explicit `PUBLIC_HOST`** (any value, including `localhost` / `127.0.0.1`) selects HTTP mode. This is the correct behavior for Docker port-forwarded deployments where `localhost` on the host actually does reach the container's HTTP server.
+- **Any stdio start** (`REDMINE_MCP_TRANSPORT=stdio`, or a run that chose stdio itself, such as a bare `mcp.run()`) always selects stdio mode, even with `PUBLIC_HOST` set: no HTTP server is running to serve the URL.
+- A **non-empty `PUBLIC_HOST`** (any value, including `localhost` / `127.0.0.1`; surrounding spaces are stripped, and an empty value counts as unset) selects HTTP mode. This is the correct behavior for Docker port-forwarded deployments where `localhost` on the host actually does reach the container's HTTP server.
 - Otherwise, `SERVER_HOST` is consulted; non-loopback values promote to HTTP mode. Loopback values (`localhost`, `127.0.0.1`, `0.0.0.0`) keep stdio mode because `SERVER_HOST` is the bind address and `0.0.0.0` is not a reachable URL host.
 - Otherwise stdio mode is used and `file_path` is returned.
 - Port is resolved via `PUBLIC_PORT` → `SERVER_PORT` → `8000`.
