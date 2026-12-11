@@ -393,6 +393,18 @@ def get_redmine_timeout() -> tuple[float, float] | None:
     return (min(10.0, float(seconds)), float(seconds))
 
 
+def get_redmine_user_agent() -> str | None:
+    """Return the ``User-Agent`` to send to Redmine, or ``None`` for the default.
+
+    ``REDMINE_USER_AGENT`` exists for reverse proxies and WAFs in front of
+    Redmine that refuse the stock ``python-requests/x.y`` / ``python-httpx/x.y``
+    agents: without it every call fails with a 403 or a dropped connection
+    that does not say why. Unset or blank keeps each library's own default.
+    """
+    value = (os.getenv("REDMINE_USER_AGENT") or "").strip()
+    return value or None
+
+
 def _get_upload_file_roots() -> list[str]:
     """Return realpath-resolved directory roots allowed as ``file_path`` upload
     sources.
