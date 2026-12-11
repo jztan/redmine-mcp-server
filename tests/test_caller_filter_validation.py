@@ -306,3 +306,40 @@ async def test_query_id_stays_reserved_on_contacts(engine, crm):
 
     assert "query_id" in _error(result)
     assert engine.calls == []
+
+
+# --------------------------------------------------------------------------
+# additional_tags plugin: its ``tags`` filter joins the accepted keys only
+# while REDMINE_TAGS_ENABLED is on.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["Backend", "Backend|Urgent", "!*", "*"])
+async def test_tags_filter_reaches_redmine_when_enabled(engine, monkeypatch, value):
+    monkeypatch.setenv("REDMINE_TAGS_ENABLED", "true")
+    result = await list_redmine_issues(filters={"tags": value, "status_id": "*"})
+
+    assert not isinstance(result, dict) or "error" not in result, result
+    assert len(engine.calls) == 1, engine.urls
+    sent = engine.calls[0]["params"]
+    assert sent["tags"] == value
+    assert sent["status_id"] == "*"
+
+
+@pytest.mark.asyncio
+async def test_tags_filter_refused_when_disabled(engine, monkeypatch):
+    monkeypatch.delenv("REDMINE_TAGS_ENABLED", raising=False)
+    result = await list_redmine_issues(filters={"tags": "Backend"})
+
+    assert "tags" in _error(result)
+    assert engine.calls == []
+
+
+@pytest.mark.asyncio
+async def test_tags_filter_value_must_be_scalar(engine, monkeypatch):
+    monkeypatch.setenv("REDMINE_TAGS_ENABLED", "true")
+    result = await list_redmine_issues(filters={"tags": ["Backend", "Urgent"]})
+
+    assert "tags" in _error(result)
+    assert engine.calls == []

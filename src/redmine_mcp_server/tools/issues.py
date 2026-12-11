@@ -350,6 +350,12 @@ _ISSUE_QUERY_ASSOCIATIONS = frozenset(
 _ISSUE_REQUEST_PARAM_KEYS = frozenset(
     {"include", "sort", "limit", "offset", "query_id"}
 )
+
+# The AlphaNodes additional_tags plugin registers a ``tags`` filter on
+# `IssueQuery` (``tags=foo``, ``tags=foo|bar``, ``tags=!*``). It is accepted
+# only while REDMINE_TAGS_ENABLED is on: without the plugin Redmine would drop
+# it and answer with the collection unnarrowed.
+_TAGS_ISSUE_QUERY_FILTER_NAMES = frozenset({"tags"})
 _ISSUE_WINDOW_KEYS = ("limit", "offset")
 
 
@@ -381,6 +387,8 @@ def _reject_issue_filters(filters: Any) -> Optional[str]:
     # 200 with the collection unnarrowed, which reads exactly like a filter
     # that matched everything.
     registered = _ISSUE_QUERY_FILTER_NAMES | frozenset(extension_issue_query_filters())
+    if _is_tags_enabled():
+        registered |= _TAGS_ISSUE_QUERY_FILTER_NAMES
     unregistered = _reject_unregistered_filter_keys(
         {k: v for k, v in filters.items() if k not in _ISSUE_REQUEST_PARAM_KEYS},
         registered,
@@ -1468,8 +1476,10 @@ async def list_redmine_issues(
             response is a plausible superset.
             Accepted keys are the filters ``IssueQuery`` registers, plus those
             ``cf_<id>`` spellings and ``query_id`` (a saved query's id, from
-            ``list_redmine_queries``); any other key is refused, naming what it
-            objected to. Each value is one scalar -- a string, number, date or
+            ``list_redmine_queries``), plus ``tags`` when
+            ``REDMINE_TAGS_ENABLED=true`` (``{"tags": "Backend|Urgent"}`` is
+            either tag, ``"!*"`` is untagged); any other key is refused, naming
+            what it objected to. Each value is one scalar -- a string, number, date or
             datetime, never a list, a dict, ``None`` or a ``bool`` (write a
             yes/no filter as ``"1"``); ``include`` is the exception, taking a
             list. ``limit`` and ``offset`` may be passed here too -- some
