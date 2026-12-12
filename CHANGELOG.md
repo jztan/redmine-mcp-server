@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the sources the server does accept. A listed host must still resolve
   to a public address unless `REDMINE_ALLOW_PRIVATE_FETCH_URLS` is set
   ([#467](https://github.com/jztan/redmine-mcp-server/issues/467)).
+- `REDMINE_USER_AGENT` sets the `User-Agent` header on every request to
+  Redmine: the python-redmine client (tools and attachment downloads), the
+  per-user and trusted-header key checks, and the httpx calls (OAuth,
+  api-key-login, health probe, text-formatting detection). Some reverse
+  proxies and WAFs reject the default `python-requests` agent with a 403.
+  Unset keeps today's behaviour
+  ([#499](https://github.com/jztan/redmine-mcp-server/issues/499)).
 
 ### Changed
 - The server no longer serves fastmcp listen streams. Clients on MCP protocol
