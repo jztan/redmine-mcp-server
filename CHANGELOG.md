@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#480](https://github.com/jztan/redmine-mcp-server/issues/480)).
 
 ### Contributors
+- @sergiomorillo, added `REDMINE_USER_AGENT` so the `User-Agent` sent to Redmine can be set
+  ([#499](https://github.com/jztan/redmine-mcp-server/issues/499)).
 - @EnesHasani, proposed letting operators restrict or turn off `source_url`
   fetches
   ([#467](https://github.com/jztan/redmine-mcp-server/issues/467)).
