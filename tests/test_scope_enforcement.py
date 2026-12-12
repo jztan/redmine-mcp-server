@@ -67,6 +67,7 @@ class TestToolScopesMap:
         "products": ("REDMINE_PRODUCTS_ENABLED",),
         "orders": ("REDMINE_ORDERS_ENABLED",),
         "invoices": ("REDMINE_INVOICES_ENABLED",),
+        "finance": ("REDMINE_FINANCE_ENABLED",),
         "dmsf": ("REDMINE_DMSF_ENABLED",),
         "helpdesk": ("REDMINE_HELPDESK_ENABLED",),
         "helpdesk_tickets": ("REDMINE_HELPDESK_TICKETS_ENABLED",),

@@ -201,6 +201,9 @@ MAIL_EFFECTS: Dict[str, MailSpec] = {
     # service and the comment patch, not by invoice CRUD; nothing here sends.
     "manage_invoice": MailSpec(MailEffect.UNVERIFIED),
     "manage_invoice_payment": MailSpec(MailEffect.UNVERIFIED),
+    # Only Operation#after_save mails (see manage_finance_operation); the
+    # Account model has no mail callback.
+    "manage_finance_account": MailSpec(MailEffect.NONE),
 }
 
 HINT_PREFIX = "Email:"
