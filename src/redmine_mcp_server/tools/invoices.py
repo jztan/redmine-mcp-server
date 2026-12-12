@@ -527,16 +527,15 @@ def _create_payment_action(
         return {"error": "invoice_id must be a positive integer."}
     if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:
         return {"error": "amount must be a number greater than 0."}
-    if payment_date is not None:
-        if not isinstance(payment_date, str) or not _DATE_PATTERN.match(payment_date):
-            return {"error": "payment_date must be YYYY-MM-DD."}
-        try:
-            date.fromisoformat(payment_date)
-        except ValueError:
-            return {"error": "payment_date is not a real date."}
-    body: Dict[str, Any] = {"amount": amount}
-    if payment_date is not None:
-        body["payment_date"] = payment_date
+    if payment_date is None:
+        return {"error": "payment_date is required, as YYYY-MM-DD."}
+    if not isinstance(payment_date, str) or not _DATE_PATTERN.match(payment_date):
+        return {"error": "payment_date must be YYYY-MM-DD."}
+    try:
+        date.fromisoformat(payment_date)
+    except ValueError:
+        return {"error": "payment_date is not a real date."}
+    body: Dict[str, Any] = {"amount": amount, "payment_date": payment_date}
     if description is not None:
         body["description"] = description
     try:
@@ -770,7 +769,7 @@ async def manage_invoice_payment(
         payment_id: The payment to act on. Required by ``get`` and ``delete``;
             ``delete`` refuses a payment that is not on ``invoice_id``.
         amount: ``create`` only, required. A number greater than 0.
-        payment_date: ``create`` only. ``YYYY-MM-DD``.
+        payment_date: ``create`` only, required. ``YYYY-MM-DD``.
         description: ``create`` only. Free text.
         limit: ``list`` only. Payments per call, 1 to 100.
         offset: ``list`` only. Payments to skip.

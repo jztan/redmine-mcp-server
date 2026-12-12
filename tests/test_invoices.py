@@ -527,6 +527,7 @@ def test_payment_create_validates_before_any_request():
     for kwargs in (
         {},
         {"invoice_id": 1},
+        {"invoice_id": 1, "amount": 5},
         {"invoice_id": 1, "amount": 0},
         {"invoice_id": 1, "amount": -5},
         {"invoice_id": 1, "amount": True},
@@ -608,7 +609,11 @@ def test_payment_delete_requires_both_ids():
 
 def test_payment_403_maps_to_a_permission_error():
     out = run_payment(
-        Recorder(ForbiddenError()), action="create", invoice_id=1, amount=5
+        Recorder(ForbiddenError()),
+        action="create",
+        invoice_id=1,
+        amount=5,
+        payment_date="2026-12-12",
     )
     assert out["code"] == "FORBIDDEN"
 
