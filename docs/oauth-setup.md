@@ -292,6 +292,19 @@ Notes:
   `edit_helpdesk_tickets` and `view_contacts`; `create` needs `add_issues`,
   `view_contacts` and `edit_helpdesk_tickets`), since they are only
   advertised under the flag that also lists the tool.
+- `manage_invoice` and `manage_invoice_payment` sit behind
+  `REDMINE_INVOICES_ENABLED`, which advertises `view_invoices` always and, unless
+  the server is read-only, `add_invoices`, `edit_invoices`, `delete_invoices` and
+  `edit_invoice_payments`. `manage_finance_account` and `manage_finance_operation`
+  sit behind `REDMINE_FINANCE_ENABLED`, which advertises `view_finances` always
+  and, unless read-only, `add_operations`, `edit_operations`, `delete_operations`,
+  `edit_accounts` and `delete_accounts`. Tick them on the Redmine OAuth
+  application before turning a flag on, or narrow `REDMINE_MCP_SCOPES`; otherwise
+  consent fails with `invalid_scope`. Both families enforce their scopes: each
+  write action needs its own permission plus the view permission, because the
+  tool re-reads the record after every write, and creating an invoice, account or
+  operation also needs `view_project`. The permissions exist in Invoices 4.4.2
+  and Finance 2.2.0; older builds may not define them.
 - `manage_order` sits behind `REDMINE_ORDERS_ENABLED`, which advertises
   `view_orders` and `view_orders_list` in both read-only and read-write mode
   (the tool has no write action). Tick them on the Redmine OAuth application

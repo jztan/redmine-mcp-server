@@ -20,6 +20,8 @@ listed:
 | `REDMINE_CRM_NOTE_EDIT_SCOPES` | RedmineUP CRM PRO | 4.5.1 (scope names) |
 | `REDMINE_PRODUCTS_ENABLED` | RedmineUP Products | 2.2.9 |
 | `REDMINE_ORDERS_ENABLED` | RedmineUP Products | 2.2.7 |
+| `REDMINE_INVOICES_ENABLED` | RedmineUP Invoices PRO | 4.4.2 |
+| `REDMINE_FINANCE_ENABLED` | RedmineUP Finance PRO | 2.2.0 |
 | `REDMINE_TAGS_ENABLED` | AlphaNodes additional_tags | 4.4.0 |
 | (wiki macro) | redmine_drawio | 1.5.5 |
 
@@ -101,6 +103,8 @@ with `Email:`, so the model can put all changes to one issue into one call.
 | `manage_issue_relation` (`create`, `delete`) | yes, on both issues |
 | `create_checklist_item`, `update_checklist_item` | yes, when the RedmineUP Checklists setting that writes checklist changes to the issue history is on |
 | `send_helpdesk_email_reply` | yes, to the ticket's customer |
+| `manage_finance_operation` (`create`, `update`) | only when an administrator has switched on the Finance event `finance_account_updated` in Redmine |
+| `manage_invoice`, `manage_invoice_payment`, `manage_finance_account` | no mail found in the plugin's CRUD code, not tested live |
 | `manage_redmine_wiki_page` (`create`, `update`), `manage_redmine_news` (`create`), `upload_file` | only when an administrator has switched on that notification in Redmine, so no sentence in the description |
 | All other write tools of Redmine itself | no |
 | `manage_document` (DMSF), `manage_helpdesk_ticket`, and the CRM and Products tools | not checked yet |
@@ -320,6 +324,7 @@ instead of executing (write actions only — read actions within the same tool s
 - `manage_crm_note`: `create`, `update`, `delete` blocked; `get` allowed (also requires `REDMINE_CRM_ENABLED=true` or `REDMINE_DEALS_ENABLED=true`)
 - `manage_document` — `create`, `update` blocked; `list`, `get` allowed (also requires `REDMINE_DMSF_ENABLED=true`)
 - `manage_helpdesk_ticket`: `set_contact`, `create` blocked; `get` allowed (also requires `REDMINE_HELPDESK_TICKETS_ENABLED=true`)
+- `manage_invoice`, `manage_finance_account`, `manage_finance_operation`: `create`, `update`, `delete` blocked; `list`, `get` allowed (also require `REDMINE_INVOICES_ENABLED=true` or `REDMINE_FINANCE_ENABLED=true`). `manage_invoice_payment`: `create`, `delete` blocked; `list`, `get` allowed
 
 All read tools (`get_redmine_issue`, `list_redmine_issues`, `list_redmine_projects`, etc.) continue to work normally. `manage_order` has only read actions (`list`, `get`), so read-only mode leaves it untouched. The admin-gated `cleanup_attachment_files` tool (when registered via `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true`) is also unaffected — it performs local filesystem cleanup, not Redmine mutations.
 
@@ -3717,6 +3722,75 @@ manage_helpdesk_ticket(
 **Acknowledgement:** RedmineUP provided evaluation copies of the Helpdesk PRO (4.3.1) and CRM PRO (4.5.0) plugins for verifying `send_helpdesk_email_reply` and `manage_helpdesk_ticket` against a real Pro instance on Redmine 6.1.1.
 
 ---
+
+## Invoices and Finance (RedmineUP Invoices and Finance plugins)
+
+Two plugin families, each behind its own flag. `manage_invoice` and `manage_invoice_payment` need the **RedmineUP Invoices** plugin (4.4.2 or later, which needs CRM 4.5.0 or later), `REDMINE_INVOICES_ENABLED=true` and the `contacts_invoices` project module. `manage_finance_account` and `manage_finance_operation` need the **RedmineUP Finance** plugin (2.2.0 or later, which needs CRM 4.4.8 or later), `REDMINE_FINANCE_ENABLED=true` and the `finance` project module. Neither plugin can share a Redmine with `additionals` or `additional_tags`.
+
+The plugins answer an update or delete with an empty `200` even when they did nothing, so every write re-reads the record and reports what it found. Free-text fields (descriptions, line descriptions, payment descriptions) are wrapped in boundary tags. In OAuth mode the scopes are listed in [oauth-setup.md](oauth-setup.md); a write action needs its own permission plus the view permission, and creating an invoice, account or operation also needs `view_project`.
+
+### `manage_invoice`
+
+List, get, create, update, or delete invoices and their lines.
+
+**Parameters:**
+- `action` (string, required): `list`, `get`, `create`, `update`, `delete`
+- `invoice_id` (integer): Required for `get`, `update`, `delete`
+- `project_id` (integer or string): `list`: restrict to a project. `create`: required; the project must be active and have the invoices module. Redmine's own fallback files an invoice with an unknown or missing project in the first invoice project, so the tool checks the project itself and refuses instead
+- `contact_id` (integer): `list`: only this contact's invoices. `create`: the invoice's contact
+- `status_id` (integer or string): `list`: `0` Estimate, `1` Draft, `2` Sent, `3` Paid, `4` Canceled, or `"o"` (open), `"c"` (closed), `"*"` (any). The plugin hides Paid and Canceled invoices unless you pass `"c"` or `"*"`
+- `search` (string): `list`: free-text search
+- `limit` (integer, 1 to 100, default 100), `offset` (integer, default 0): `list` paging
+- `number`, `invoice_date` (`YYYY-MM-DD`), `currency`, `description`: `create` fields
+- `lines` (list of objects): invoice lines. Allowed keys: `id`, `description`, `quantity`, `price`, `units`, `tax`, `position`, `_destroy`. On `update`, give a line's `id` to change it and `"_destroy": true` to remove it
+- `fields` (object): `update`: the keys to change (an allow-list; `project_id` is refused because an invoice does not move)
+
+**Returns:**
+- `list`: `{"invoices": [...], "pagination": {...}}`
+- `get` and `create`: the invoice with `number`, `invoice_date`, `due_date`, `currency`, `amount`, `balance_paid` (the amount **paid**, not the amount owed), `status`, `contact`, `project`, `lines` and `payments`
+- `update`: `{"updated_fields": [...], "invoice": {...}}` from a re-read
+- `delete`: `{"deleted": true, "invoice_id": N}` only after a re-read shows 404
+- Error: `{"error": "..."}`
+
+**Notes:**
+- **Update keeps the discount.** The plugin resets `discount` to 0 when an update leaves it out, which changes the amount. The tool reads the invoice first and resends the current value.
+- **Deleting an invoice removes its payments without callbacks**, which can leave a linked Finance operation behind.
+
+### `manage_invoice_payment`
+
+List, get, add, or delete an invoice's payments. The plugin has no payment update, so there is no `update` action.
+
+**Parameters:** `action` (`list`, `get`, `create`, `delete`); `invoice_id` (`list` filter; required for `create` and `delete`); `payment_id` (`get`, `delete`); `amount` (number above 0, `create`); `payment_date` (`YYYY-MM-DD`, required for `create`); `description` (`create`); `limit` and `offset` (`list`).
+
+**Returns:** `list` `{"payments": [...], "pagination": {...}}`; `get` one payment; `create` the payment plus `invoice` (`id`, `status`, `balance_paid`); `delete` `{"deleted": true, "payment_id": N, "invoice": {...}}`.
+
+**Notes:**
+- A payment changes the invoice's status by itself: one that covers the amount sets it to Paid, and deleting it leaves the invoice Sent, not Draft. Both calls return the new state.
+- The plugin deletes by payment id and ignores the invoice id in the URL, so the tool confirms the payment belongs to `invoice_id` first and refuses otherwise.
+- Deleting needs `edit_invoice_payments`, and also `delete_operations` when the payment is linked to a Finance operation. When the plugin refuses silently the tool reports that the payment still exists.
+
+### `manage_finance_account`
+
+List, get, create, update, or delete finance accounts.
+
+**Parameters:** `action`; `account_id` (`get`, `update`, `delete`); `project_id` (`list` filter; required for `create`, the project must be active with the finance module); `name`, `currency`, `description` (`create`); `fields` (`update`, allowed keys `name`, `description`, `currency`).
+
+**Returns:** `list` `{"accounts": [...], "total_count": N}` (the plugin does not page accounts); `get` and `create` one account with `amount`, `currency` and `project`; `update` `{"updated_fields": [...], "account": {...}}`; `delete` `{"deleted": true, "account_id": N}`.
+
+**Notes:** An account's `amount` follows its operations and cannot be set. The plugin does not delete an account that still has operations and still answers success; the tool reports that the account still exists, so delete its operations first.
+
+### `manage_finance_operation`
+
+List, get, create, update, or delete income and expense operations.
+
+**Parameters:** `action`; `operation_id` (`get`, `update`, `delete`); `project_id`, `account_id`, `contact_id`, `operation_type` (`income` or `expense`), `limit`, `offset` (`list` filters and paging); for `create`: `project_id`, `account_id` (an account of that project), `category_id`, `amount` (above 0), `operation_date` (`YYYY-MM-DD`) are required, and `income` (false books an expense; omitted means income), `contact_id`, `description` are optional; `fields` (`update`, allowed keys `amount`, `operation_date`, `description`, `category_id`, `account_id`, `income`, `contact_id`).
+
+**Returns:** `list` `{"operations": [...], "pagination": {...}}`; `get` and `create` one operation (`is_income`, `is_approved`, `amount`, `currency`, `operation_date`, `category`, `account`, `author`); `update` `{"applied": [...], "not_applied": [...], "operation": {...}}`; `delete` `{"deleted": true, "operation_id": N}`.
+
+**Notes:**
+- **Redmine's REST API cannot list operation categories.** `create` needs a `category_id` you already know: read it from an existing operation's `category.id`, or from Redmine's Finance settings. An unknown category is a validation error, not a silent success.
+- An operation linked to an invoice payment accepts only an approval change; `update` reports the other keys under `not_applied`.
+- Writes can send a notification mail when the Finance event `finance_account_updated` is enabled in Redmine's settings.
 
 ## Meta
 
