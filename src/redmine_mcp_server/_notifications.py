@@ -197,6 +197,21 @@ MAIL_EFFECTS: Dict[str, MailSpec] = {
     "manage_deal_category": MailSpec(MailEffect.UNVERIFIED),
     "add_deal_product": MailSpec(MailEffect.UNVERIFIED),
     "manage_crm_note": MailSpec(MailEffect.UNVERIFIED),
+    # InvoicesMailer is used only by the invoice mail controller, the recurring
+    # service and the comment patch, not by invoice CRUD; nothing here sends.
+    "manage_invoice": MailSpec(MailEffect.UNVERIFIED),
+    "manage_invoice_payment": MailSpec(MailEffect.UNVERIFIED),
+    # Only Operation#after_save mails (see manage_finance_operation); the
+    # Account model has no mail callback.
+    "manage_finance_account": MailSpec(MailEffect.NONE),
+    # Operation#send_notification delivers FinanceMailer.account_edit after every
+    # save, but only when Setting.notified_events includes
+    # finance_account_updated, which Redmine does not ship enabled.
+    "manage_finance_operation": MailSpec(
+        MailEffect.OFF_BY_DEFAULT,
+        actions=frozenset({"create", "update"}),
+        condition="the Finance event finance_account_updated is enabled",
+    ),
 }
 
 HINT_PREFIX = "Email:"

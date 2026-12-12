@@ -7,6 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- RedmineUP Invoices and Finance support, each behind its own flag.
+  `REDMINE_INVOICES_ENABLED` lists `manage_invoice` (list, get, create, update,
+  delete, with invoice lines) and `manage_invoice_payment` (list, get, create,
+  delete). `REDMINE_FINANCE_ENABLED` lists `manage_finance_account` and
+  `manage_finance_operation` (each list, get, create, update, delete). Both
+  plugins answer updates and deletes with an empty success even when they did
+  nothing, so every write re-reads the record and reports what it found. An
+  invoice update keeps the current discount, which the plugin would otherwise
+  reset to 0, and an unknown project is refused instead of filing the invoice
+  in the first invoice project. In OAuth mode each flag advertises its own
+  permissions. They need Invoices 4.4.2 (with CRM 4.5.0) and Finance 2.2.0
+  (with CRM 4.4.8) and cannot share a Redmine with `additionals`
+  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498)).
+
+### Contributors
+- @sandrrero, requested Invoices and Finance support
+  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498)).
 
 ## [2.26.0] - 2026-12-12
 ### Added

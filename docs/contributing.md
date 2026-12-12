@@ -95,12 +95,14 @@ Tools live under `src/redmine_mcp_server/tools/`, one file per Redmine resource;
 | `tools/deals.py` | RedmineUP CRM deals, deal statuses, deal categories, deal product lines (4 tools, gated) |
 | `tools/documents.py` | DMSF plugin documents (1 tool with list/get/create/update actions, gated) |
 | `tools/helpdesk.py` | RedmineUP Helpdesk plugin email replies (1 tool, gated) |
+| `tools/invoices.py` | RedmineUP Invoices plugin invoices and their payments (2 tools, gated) |
+| `tools/finance.py` | RedmineUP Finance plugin accounts and operations (2 tools, gated) |
 | `tools/meta.py` | Server introspection: `get_mcp_server_info` (1 tool, always available) |
 | `apps/triage_board.py` | Interactive Kanban triage board MCP App (2 tools) |
 | `apps/project_dashboard.py` | Interactive project dashboard MCP App (2 tools) |
 | `apps/project_timeline.py` | Interactive project timeline (Gantt) MCP App (2 tools) |
 
-Total: **53 core MCP tools** always registered, **16 plugin-gated** tools registered with a family tag and listed only when their `REDMINE_*_ENABLED` flag is set (69 with every plugin on), **plus 1 admin-gated** (`cleanup_attachment_files`, enabled by `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true`) for a maximum of 70. One core tool, `create_upload_ticket`, carries the `needs-public-url` tag and is listed only when the server has an HTTP address (`_address_visibility.py`, plus a stdio hook on the server class).
+Total: **53 core MCP tools** always registered, **20 plugin-gated** tools registered with a family tag and listed only when their `REDMINE_*_ENABLED` flag is set (73 with every plugin on), **plus 1 admin-gated** (`cleanup_attachment_files`, enabled by `REDMINE_MCP_EXPOSE_ADMIN_TOOLS=true`) for a maximum of 74. One core tool, `create_upload_ticket`, carries the `needs-public-url` tag and is listed only when the server has an HTTP address (`_address_visibility.py`, plus a stdio hook on the server class).
 
 Each `tools/<resource>.py` also owns its resource-specific serializers (`_X_to_dict` helpers).
 
@@ -119,6 +121,7 @@ Cross-cutting utilities live as flat private modules:
 | `_ssrf.py` | SSRF protection for `upload_file`'s `source_url` |
 | `_cleanup.py` | Background cleanup task |
 | `_http_routes.py` | Starlette routes (`/health` with a Doorkeeper introspection probe in `oauth` / `oauth-proxy` modes, a reachability probe in `legacy-per-user` / `api-key-login` modes, and a Redmine credential probe in legacy mode, `/files/{id}`, `/uploads/{id}`, `/cleanup/status`) |
+| `_plugin_rest.py` | Raw REST helpers for plugins python-redmine has no resource for: `plugin_request`, `as_dict`, and `resolve_project` (validates the project is active and has the plugin's module) |
 | `_decorators.py` | `@action_dispatch` decorator + `ActionMode` enum |
 | `_offload.py` | `@offloaded` decorator and `in_thread()`: run blocking python-redmine work in a worker thread instead of on the event loop |
 | `_auth.py` | `RedmineAuthProvider` (a `RemoteAuthProvider` subclass) and its `build_remote_auth()` factory: composes `IntrospectionTokenVerifier` (RFC 7662) and adds the RFC 8414 AS-metadata mirror plus the RFC 7009 `/revoke` route. Used by `oauth` mode. |
@@ -674,7 +677,7 @@ redmine-mcp-server/
 ├── src/redmine_mcp_server/
 │   ├── main.py              # Entry point; build_authenticated_app() mounts the MCP app + discovery routes (oauth / oauth-proxy / api-key-login)
 │   ├── server.py            # Owns the shared `mcp = FastMCP(...)` instance; _select_auth_provider() picks the auth provider
-│   ├── tools/               # 19 per-resource tool modules (53 core + 16 plugin-gated + 1 admin-gated)
+│   ├── tools/               # 21 per-resource tool modules (53 core + 20 plugin-gated + 1 admin-gated)
 │   ├── apps/                # Interactive MCP Apps: triage board + project dashboard (4 tools)
 │   ├── _auth.py             # RedmineAuthProvider (introspection + AS-metadata + revoke), oauth mode
 │   ├── _oauth_proxy.py      # OAuthProxy factory (DCR + authorize/token/revoke proxy), oauth-proxy mode

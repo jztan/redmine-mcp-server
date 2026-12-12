@@ -67,6 +67,8 @@ async def test_reflects_plugin_flags(monkeypatch):
         "checklists",
         "products",
         "orders",
+        "invoices",
+        "finance",
         "crm",
         "deals",
         "dmsf",
@@ -358,3 +360,23 @@ async def test_scope_hint_for_default_scopes_only(monkeypatch, mode, scopes, exp
         assert result["scope_hint"].startswith(
             "This token has only Redmine's default scopes."
         )
+
+
+def test_invoices_and_finance_flags_follow_their_env_vars(monkeypatch):
+    from redmine_mcp_server._env import (
+        SERVER_INFO_PLUGIN_FLAGS,
+        _is_finance_enabled,
+        _is_invoices_enabled,
+    )
+
+    monkeypatch.delenv("REDMINE_INVOICES_ENABLED", raising=False)
+    monkeypatch.delenv("REDMINE_FINANCE_ENABLED", raising=False)
+    assert _is_invoices_enabled() is False
+    assert _is_finance_enabled() is False
+    monkeypatch.setenv("REDMINE_INVOICES_ENABLED", "true")
+    monkeypatch.setenv("REDMINE_FINANCE_ENABLED", "true")
+    assert _is_invoices_enabled() is True
+    assert _is_finance_enabled() is True
+    keys = list(SERVER_INFO_PLUGIN_FLAGS)
+    assert keys.index("orders") + 1 == keys.index("invoices")
+    assert keys.index("invoices") + 1 == keys.index("finance")

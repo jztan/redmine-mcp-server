@@ -55,6 +55,23 @@ def _is_orders_enabled() -> bool:
     return _is_true_env("REDMINE_ORDERS_ENABLED", "false")
 
 
+def _is_invoices_enabled() -> bool:
+    """Check if RedmineUP Invoices plugin support is enabled.
+
+    A flag of its own, apart from :func:`_is_finance_enabled`, because the two
+    plugins need different minimum CRM versions (Invoices PRO 4.4.x needs CRM
+    4.5.0, Finance PRO 2.2.x needs 4.4.8) and, under OAuth, advertise
+    different permissions: a Redmine OAuth application that does not grant an
+    advertised scope fails consent for the whole list.
+    """
+    return _is_true_env("REDMINE_INVOICES_ENABLED", "false")
+
+
+def _is_finance_enabled() -> bool:
+    """Check if RedmineUP Finance (accounts and operations) support is enabled."""
+    return _is_true_env("REDMINE_FINANCE_ENABLED", "false")
+
+
 def _is_crm_enabled() -> bool:
     """Check if RedmineUP CRM (Contacts) plugin support is enabled."""
     return _is_true_env("REDMINE_CRM_ENABLED", "false")
@@ -180,6 +197,8 @@ SERVER_INFO_PLUGIN_FLAGS: dict[str, Callable[[], bool]] = {
     "checklists": _is_checklists_enabled,
     "products": _is_products_enabled,
     "orders": _is_orders_enabled,
+    "invoices": _is_invoices_enabled,
+    "finance": _is_finance_enabled,
     "crm": _is_crm_enabled,
     "deals": _is_deals_enabled,
     "dmsf": _is_dmsf_enabled,
