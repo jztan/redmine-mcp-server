@@ -145,7 +145,11 @@ async def detect_format(
     if not base.startswith("http"):
         return None
     try:
-        kwargs = {**_client.httpx_ssl_kwargs(), **cred.httpx_kwargs()}
+        conn_kwargs = _client.httpx_ssl_kwargs()
+        auth_kwargs = cred.httpx_kwargs()
+        kwargs = {**conn_kwargs, **auth_kwargs}
+        if "headers" in conn_kwargs and "headers" in auth_kwargs:
+            kwargs["headers"] = {**conn_kwargs["headers"], **auth_kwargs["headers"]}
         if transport is not None:
             kwargs["transport"] = transport
         async with httpx.AsyncClient(
