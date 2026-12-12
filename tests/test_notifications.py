@@ -162,14 +162,14 @@ class TestMailTable:
             for name, spec in MAIL_EFFECTS.items()
             if name not in _extension_tool_names()
         }
-        assert len(own) == 31
+        assert len(own) == 32
         counts = {effect: 0 for effect in MailEffect}
         for spec in own.values():
             counts[spec.effect] += 1
         assert counts[MailEffect.NOTIFIES] == 8
         assert counts[MailEffect.OFF_BY_DEFAULT] == 3
         assert counts[MailEffect.NONE] == 12
-        assert counts[MailEffect.UNVERIFIED] == 8
+        assert counts[MailEffect.UNVERIFIED] == 9
 
 
 class TestAntiDrift:

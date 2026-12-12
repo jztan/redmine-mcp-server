@@ -684,6 +684,17 @@ TOOL_SCOPES: Dict[str, ToolScopeEntry] = {
         "list": frozenset({"view_orders_list"}),
         "get": frozenset({"view_orders"}),
     },
+    # RedmineUP Invoices. Each write action also lists view_invoices because
+    # the tool re-reads the invoice after every write; create also needs
+    # view_project for the project check. Advertised only under
+    # REDMINE_INVOICES_ENABLED, the flag that lists the tool.
+    "manage_invoice": {
+        "list": frozenset({"view_invoices"}),
+        "get": frozenset({"view_invoices"}),
+        "create": frozenset({"add_invoices", "view_invoices", "view_project"}),
+        "update": frozenset({"edit_invoices", "view_invoices"}),
+        "delete": frozenset({"delete_invoices", "view_invoices"}),
+    },
     # --- MCP Apps (read-only issue queries) ---
     "show_triage_board": frozenset({"view_issues"}),
     "get_triage_board_data": frozenset({"view_issues"}),

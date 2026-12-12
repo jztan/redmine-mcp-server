@@ -156,6 +156,8 @@ TOOL_KINDS: Dict[str, ToolKind] = {
     # A manage_X tool with only read actions (list, get), so readOnlyHint
     # applies to the whole tool.
     "manage_order": ToolKind.READ,
+    # Invoices: list/get/create/update/delete in one dispatcher.
+    "manage_invoice": ToolKind.WRITE_DESTRUCTIVE,
     # --- MCP Apps ---
     "show_triage_board": ToolKind.READ,
     "get_triage_board_data": ToolKind.READ,

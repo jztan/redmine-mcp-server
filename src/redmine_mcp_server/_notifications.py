@@ -197,6 +197,9 @@ MAIL_EFFECTS: Dict[str, MailSpec] = {
     "manage_deal_category": MailSpec(MailEffect.UNVERIFIED),
     "add_deal_product": MailSpec(MailEffect.UNVERIFIED),
     "manage_crm_note": MailSpec(MailEffect.UNVERIFIED),
+    # InvoicesMailer is used only by the invoice mail controller, the recurring
+    # service and the comment patch, not by invoice CRUD; nothing here sends.
+    "manage_invoice": MailSpec(MailEffect.UNVERIFIED),
 }
 
 HINT_PREFIX = "Email:"
