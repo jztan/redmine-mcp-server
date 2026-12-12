@@ -200,6 +200,7 @@ MAIL_EFFECTS: Dict[str, MailSpec] = {
     # InvoicesMailer is used only by the invoice mail controller, the recurring
     # service and the comment patch, not by invoice CRUD; nothing here sends.
     "manage_invoice": MailSpec(MailEffect.UNVERIFIED),
+    "manage_invoice_payment": MailSpec(MailEffect.UNVERIFIED),
 }
 
 HINT_PREFIX = "Email:"

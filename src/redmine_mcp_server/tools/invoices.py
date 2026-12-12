@@ -436,6 +436,174 @@ def _delete_invoice_action(
     }
 
 
+# --- payments ---------------------------------------------------------------
+
+
+def _invoice_state(invoice: Dict[str, Any]) -> Dict[str, Any]:
+    """The part of an invoice a payment changes: its status and amount paid."""
+    return {
+        "id": invoice.get("id"),
+        "status": _named_ref(invoice.get("status")) or None,
+        "balance_paid": invoice.get("balance"),
+    }
+
+
+def _payment_ids(invoice: Dict[str, Any]) -> List[Any]:
+    payments = invoice.get("payments")
+    return (
+        [p.get("id") for p in payments if isinstance(p, dict)]
+        if isinstance(payments, list)
+        else []
+    )
+
+
+@offloaded
+def _list_payments_action(
+    invoice_id: Optional[int] = None,
+    limit: int = _LIMIT_CAP,
+    offset: int = 0,
+    **_: Any,
+) -> Dict[str, Any]:
+    if not _is_positive_int(limit) or limit > _LIMIT_CAP:
+        return {"error": f"limit must be an integer from 1 to {_LIMIT_CAP}."}
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        return {"error": "offset must be a non-negative integer."}
+    if invoice_id is not None and not _is_positive_int(invoice_id):
+        return {"error": "invoice_id must be a positive integer."}
+    params: Dict[str, Any] = {"limit": limit}
+    if offset:
+        params["offset"] = offset
+    if invoice_id is not None:
+        params["invoice_id"] = invoice_id
+    try:
+        envelope = as_dict(
+            plugin_request("get", "/invoice_payments.json", params=params)
+        )
+        raw = envelope.get("invoice_payments")
+        raw = raw if isinstance(raw, list) else []
+        payments = [_payment_to_dict(x) for x in raw[:limit]]
+        return {
+            "payments": payments,
+            "pagination": _pagination_info(
+                limit=_payload_int(envelope.get("limit"), minimum=1) or limit,
+                offset=_payload_int(envelope.get("offset"), minimum=0) or offset,
+                count=len(payments),
+                total=_payload_int(envelope.get("total_count"), minimum=0),
+            ),
+        }
+    except Exception as e:
+        return _handle_redmine_error(
+            e, "listing invoice payments", {"resource_type": "invoice_payments"}
+        )
+
+
+@offloaded
+def _get_payment_action(payment_id: Optional[int] = None, **_: Any) -> Dict[str, Any]:
+    if not _is_positive_int(payment_id):
+        return {"error": "payment_id must be a positive integer."}
+    try:
+        payload = as_dict(plugin_request("get", f"/invoice_payments/{payment_id}.json"))
+        payment = as_dict(payload.get("payment") or payload.get("invoice_payment"))
+        if not payment:
+            return {"error": f"Invoice payment {payment_id} not found."}
+        return _payment_to_dict(payment)
+    except Exception as e:
+        return _handle_redmine_error(
+            e,
+            f"fetching invoice payment {payment_id}",
+            {"resource_type": "invoice_payment", "resource_id": payment_id},
+        )
+
+
+@offloaded
+def _create_payment_action(
+    invoice_id: Optional[int] = None,
+    amount: Optional[float] = None,
+    payment_date: Optional[str] = None,
+    description: Optional[str] = None,
+    **_: Any,
+) -> Dict[str, Any]:
+    if not _is_positive_int(invoice_id):
+        return {"error": "invoice_id must be a positive integer."}
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:
+        return {"error": "amount must be a number greater than 0."}
+    if payment_date is not None:
+        if not isinstance(payment_date, str) or not _DATE_PATTERN.match(payment_date):
+            return {"error": "payment_date must be YYYY-MM-DD."}
+        try:
+            date.fromisoformat(payment_date)
+        except ValueError:
+            return {"error": "payment_date is not a real date."}
+    body: Dict[str, Any] = {"amount": amount}
+    if payment_date is not None:
+        body["payment_date"] = payment_date
+    if description is not None:
+        body["description"] = description
+    try:
+        payload = plugin_request(
+            "post",
+            f"/invoices/{invoice_id}/invoice_payments.json",
+            body={"invoice_payment": body},
+        )
+        payment = as_dict(
+            as_dict(payload).get("payment") or as_dict(payload).get("invoice_payment")
+        )
+        result = _payment_to_dict(payment) if payment else {"success": True}
+        # The plugin recomputes the invoice's status from its payments.
+        result["invoice"] = _invoice_state(_read_invoice(invoice_id))
+        return result
+    except Exception as e:
+        return _handle_redmine_error(
+            e,
+            f"adding a payment to invoice {invoice_id}",
+            {"resource_type": "invoice", "resource_id": invoice_id},
+        )
+
+
+@offloaded
+def _delete_payment_action(
+    invoice_id: Optional[int] = None, payment_id: Optional[int] = None, **_: Any
+) -> Dict[str, Any]:
+    if not _is_positive_int(invoice_id):
+        return {"error": "invoice_id must be a positive integer."}
+    if not _is_positive_int(payment_id):
+        return {"error": "payment_id must be a positive integer."}
+    context = {"resource_type": "invoice_payment", "resource_id": payment_id}
+    try:
+        # The plugin ignores the invoice id in the URL and deletes by payment
+        # id, so confirm the payment really belongs to this invoice first.
+        before = _read_invoice(invoice_id)
+        if payment_id not in _payment_ids(before):
+            return {
+                "error": (
+                    f"Payment {payment_id} is not a payment of invoice "
+                    f"{invoice_id}; nothing was deleted."
+                )
+            }
+        plugin_request(
+            "delete", f"/invoices/{invoice_id}/invoice_payments/{payment_id}.json"
+        )
+        after = _read_invoice(invoice_id)
+    except Exception as e:
+        return _handle_redmine_error(
+            e, f"deleting payment {payment_id} of invoice {invoice_id}", context
+        )
+    if payment_id in _payment_ids(after):
+        return {
+            "error": (
+                f"Payment {payment_id} still exists after the delete request; the "
+                "plugin refused silently. Deleting needs edit_invoice_payments "
+                "and, when the payment is linked to a Finance operation, "
+                "delete_operations, on the invoice's project."
+            )
+        }
+    return {
+        "deleted": True,
+        "payment_id": payment_id,
+        "invoice": _invoice_state(after),
+    }
+
+
 @action_dispatch(
     {
         "list": ActionMode.READ,
@@ -549,4 +717,79 @@ async def manage_invoice(
         description=description,
         lines=lines,
         fields=fields,
+    )
+
+
+@action_dispatch(
+    {
+        "list": ActionMode.READ,
+        "get": ActionMode.READ,
+        "create": ActionMode.WRITE,
+        "delete": ActionMode.DELETE,
+    }
+)
+async def _manage_invoice_payment_dispatch(action: str, **kwargs: Any) -> Any:
+    return {
+        "list": _list_payments_action,
+        "get": _get_payment_action,
+        "create": _create_payment_action,
+        "delete": _delete_payment_action,
+    }
+
+
+@mcp.tool(tags={plugin_tag("invoices")})
+async def manage_invoice_payment(
+    action: Literal["list", "get", "create", "delete"],
+    invoice_id: Optional[int] = None,
+    payment_id: Optional[int] = None,
+    amount: Optional[float] = None,
+    payment_date: Optional[str] = None,
+    description: Optional[str] = None,
+    limit: Annotated[int, Field(ge=1, le=100)] = 100,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> Dict[str, Any]:
+    """RedmineUP Invoices plugin payments tool.
+
+    Actions: ``list``, ``get``, ``create``, ``delete``. The plugin has no
+    update (its PUT route does not exist), so there is no ``update`` action.
+    Requires ``REDMINE_INVOICES_ENABLED=true`` and the RedmineUP Invoices
+    plugin. An invoice's payments are also returned inside ``manage_invoice``
+    ``get``.
+
+    A payment changes the invoice's status by itself: one that covers the
+    amount sets it to Paid, and deleting it leaves it Sent (not Draft).
+    ``create`` and ``delete`` therefore return the invoice's new ``status``
+    and ``balance_paid`` (the amount paid, not the amount owed). The plugin
+    answers an empty success even when it refused a delete, so ``delete``
+    checks the payment is really gone before it says so.
+
+    Args:
+        action: Which operation to run.
+        invoice_id: ``list``: only this invoice's payments. ``create`` and
+            ``delete``: the invoice, required.
+        payment_id: The payment to act on. Required by ``get`` and ``delete``;
+            ``delete`` refuses a payment that is not on ``invoice_id``.
+        amount: ``create`` only, required. A number greater than 0.
+        payment_date: ``create`` only. ``YYYY-MM-DD``.
+        description: ``create`` only. Free text.
+        limit: ``list`` only. Payments per call, 1 to 100.
+        offset: ``list`` only. Payments to skip.
+
+    Returns:
+        ``list`` ``{"payments": [...], "pagination": {...}}``; ``get`` one
+        payment dict; ``create`` the payment dict plus ``invoice``;
+        ``delete`` ``{"deleted": true, "payment_id": N, "invoice": {...}}``;
+        ``{"error": ...}`` on failure.
+    """
+    if not _is_invoices_enabled():
+        return dict(_INVOICES_DISABLED_ERROR)
+    return await _manage_invoice_payment_dispatch(
+        action,
+        invoice_id=invoice_id,
+        payment_id=payment_id,
+        amount=amount,
+        payment_date=payment_date,
+        description=description,
+        limit=limit,
+        offset=offset,
     )

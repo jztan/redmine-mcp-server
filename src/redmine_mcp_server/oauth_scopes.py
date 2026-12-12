@@ -695,6 +695,14 @@ TOOL_SCOPES: Dict[str, ToolScopeEntry] = {
         "update": frozenset({"edit_invoices", "view_invoices"}),
         "delete": frozenset({"delete_invoices", "view_invoices"}),
     },
+    # Payments: create and delete check edit_invoice_payments; both re-read
+    # the invoice, so they also need view_invoices.
+    "manage_invoice_payment": {
+        "list": frozenset({"view_invoices"}),
+        "get": frozenset({"view_invoices"}),
+        "create": frozenset({"edit_invoice_payments", "view_invoices"}),
+        "delete": frozenset({"edit_invoice_payments", "view_invoices"}),
+    },
     # --- MCP Apps (read-only issue queries) ---
     "show_triage_board": frozenset({"view_issues"}),
     "get_triage_board_data": frozenset({"view_issues"}),

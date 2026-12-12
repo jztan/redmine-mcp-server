@@ -43,6 +43,8 @@ EXPECTED_BOUNDS = [
     ("manage_deal", "offset", 0, None, 0),
     ("manage_invoice", "limit", 1, 100, 100),
     ("manage_invoice", "offset", 0, None, 0),
+    ("manage_invoice_payment", "limit", 1, 100, 100),
+    ("manage_invoice_payment", "offset", 0, None, 0),
     ("manage_product", "limit", 1, 100, 100),
     ("manage_order", "limit", 1, 100, 100),
     ("manage_order", "offset", 0, None, 0),
