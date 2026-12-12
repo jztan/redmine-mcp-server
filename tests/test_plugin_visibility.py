@@ -23,7 +23,7 @@ PLUGIN_TOOLS = {
     "products": {"manage_product"},
     "orders": {"manage_order"},
     "invoices": {"manage_invoice", "manage_invoice_payment"},
-    "finance": {"manage_finance_account"},
+    "finance": {"manage_finance_account", "manage_finance_operation"},
     "dmsf": {"manage_document"},
     "helpdesk": {"send_helpdesk_email_reply"},
     "helpdesk_tickets": {"manage_helpdesk_ticket"},

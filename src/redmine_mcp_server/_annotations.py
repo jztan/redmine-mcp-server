@@ -161,6 +161,7 @@ TOOL_KINDS: Dict[str, ToolKind] = {
     "manage_invoice_payment": ToolKind.WRITE_DESTRUCTIVE,  # list/get/create/delete
     # Finance: accounts and operations, each list/get/create/update/delete.
     "manage_finance_account": ToolKind.WRITE_DESTRUCTIVE,
+    "manage_finance_operation": ToolKind.WRITE_DESTRUCTIVE,
     # --- MCP Apps ---
     "show_triage_board": ToolKind.READ,
     "get_triage_board_data": ToolKind.READ,

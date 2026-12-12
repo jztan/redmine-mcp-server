@@ -714,6 +714,16 @@ TOOL_SCOPES: Dict[str, ToolScopeEntry] = {
         "update": frozenset({"edit_accounts", "view_finances"}),
         "delete": frozenset({"delete_accounts", "view_finances"}),
     },
+    # RedmineUP Finance operations. Writes also list view_finances (the tool
+    # re-reads after every write); create also needs view_project for the
+    # project check.
+    "manage_finance_operation": {
+        "list": frozenset({"view_finances"}),
+        "get": frozenset({"view_finances"}),
+        "create": frozenset({"add_operations", "view_finances", "view_project"}),
+        "update": frozenset({"edit_operations", "view_finances"}),
+        "delete": frozenset({"delete_operations", "view_finances"}),
+    },
     # --- MCP Apps (read-only issue queries) ---
     "show_triage_board": frozenset({"view_issues"}),
     "get_triage_board_data": frozenset({"view_issues"}),
