@@ -54,7 +54,6 @@ _OPERATION_WRITABLE_FIELDS = (
     "operation_date",
     "description",
     "category_id",
-    "account_id",
     "income",
     "contact_id",
 )
@@ -321,7 +320,16 @@ def _operation_state(after: Dict[str, Any], key: str, wanted: Any) -> Optional[b
         except (TypeError, ValueError):
             return False
     if key == "operation_date":
-        return str(after.get("operation_date") or "").startswith(str(wanted))
+        # The plugin parses the date in the user's time zone and the API
+        # renders UTC, so a change can read back a day earlier or later.
+        try:
+            seen = date.fromisoformat(str(after.get("operation_date") or "")[:10])
+            asked = date.fromisoformat(str(wanted))
+        except ValueError:
+            return False
+        if seen == asked:
+            return True
+        return None if abs((seen - asked).days) == 1 else False
     if key == "description":
         return (after.get("description") or "") == wanted
     if key == "income":
@@ -701,8 +709,11 @@ async def manage_finance_operation(
         limit: ``list`` only. Operations per call, 1 to 100.
         offset: ``list`` only. Operations to skip.
         fields: ``update`` only. Allowed keys: ``amount``, ``operation_date``,
-            ``description``, ``category_id``, ``account_id``, ``income``,
-            ``contact_id``. Any other key is dropped without an error.
+            ``description``, ``category_id``, ``income``, ``contact_id``. An
+            operation cannot be moved to another account. Any other key is
+            dropped without an error. ``operation_date`` is shown in UTC, so
+            it can read back a day off in a non-UTC time zone; that key is
+            then listed under ``unverified``.
 
     Returns:
         ``list`` ``{"operations": [...], "pagination": {...}}``; ``get`` and

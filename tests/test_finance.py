@@ -420,10 +420,10 @@ def test_operation_update_checks_income_and_references():
         rec,
         action="update",
         operation_id=4,
-        fields={"income": False, "category_id": 1, "account_id": 99},
+        fields={"income": False, "category_id": 2},
     )
-    assert out["applied"] == ["income", "category_id"]
-    assert out["not_applied"] == ["account_id"]
+    assert out["applied"] == ["income"]
+    assert out["not_applied"] == ["category_id"]
 
 
 def test_operation_update_with_nothing_writable_sends_nothing():
@@ -475,3 +475,49 @@ def test_operation_modes_and_403():
         operation_id=4,
     )
     assert out["code"] == "DELETE_DISABLED" and rec.calls == []
+
+
+# ===========================================================================
+# Final review fixes (#498)
+# ===========================================================================
+
+
+def test_operation_date_off_by_one_day_is_unverified_not_not_applied():
+    # The plugin parses the date in the user's time zone and the API renders
+    # UTC, so 2026-12-12 sent from UTC+8 reads back as 2026-12-11T16:00:00Z.
+    after = _operation(4, operation_date="2026-12-11T16:00:00Z")
+    rec = Recorder(True, {"operation": after})
+    out = call(
+        manage_finance_operation,
+        rec,
+        action="update",
+        operation_id=4,
+        fields={"operation_date": "2026-12-12"},
+    )
+    assert out["unverified"] == ["operation_date"]
+    assert out["applied"] == [] and out["not_applied"] == []
+
+
+def test_operation_date_that_really_did_not_change_is_not_applied():
+    after = _operation(4, operation_date="2026-12-01T00:00:00Z")
+    rec = Recorder(True, {"operation": after})
+    out = call(
+        manage_finance_operation,
+        rec,
+        action="update",
+        operation_id=4,
+        fields={"operation_date": "2026-12-12"},
+    )
+    assert out["not_applied"] == ["operation_date"]
+
+
+def test_operation_update_cannot_move_it_to_another_account():
+    rec = Recorder()
+    out = call(
+        manage_finance_operation,
+        rec,
+        action="update",
+        operation_id=4,
+        fields={"account_id": 99},
+    )
+    assert "No writable fields" in out["error"] and rec.calls == []

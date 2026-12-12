@@ -63,7 +63,7 @@ _INVOICE_WRITABLE_FIELDS = (
     "currency",
     "description",
     "discount",
-    "discount_type",
+    "due_date",
     "status_id",
     "contact_id",
     "order_number",
@@ -73,6 +73,19 @@ _LINE_KEYS = frozenset(
     {"id", "description", "quantity", "price", "units", "tax", "position", "_destroy"}
 )
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _date_problem(value: Any, name: str) -> Optional[str]:
+    """An error message if ``value`` is not a real ``YYYY-MM-DD`` date."""
+    if not isinstance(value, str) or not _DATE_PATTERN.match(value):
+        return f"{name} must be YYYY-MM-DD."
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return f"{name} is not a real date."
+    return None
+
+
 _LIMIT_CAP = 100
 
 
@@ -130,7 +143,7 @@ def _line_to_dict(line: Any) -> Dict[str, Any]:
     }
 
 
-def _invoice_to_dict(invoice: Any) -> Dict[str, Any]:
+def _invoice_to_dict(invoice: Any, summary: bool = False) -> Dict[str, Any]:
     """Serialize an Invoices plugin API response into a stable dict.
 
     The plugin's ``balance`` is the amount PAID so far (the sum of payments,
@@ -163,6 +176,12 @@ def _invoice_to_dict(invoice: Any) -> Dict[str, Any]:
         "created_on": _safe_isoformat(invoice.get("created_on")),
         "updated_on": _safe_isoformat(invoice.get("updated_on")),
     }
+    if summary:
+        # The plugin's list view omits these; leaving them out is the honest
+        # answer, where an empty list would say "no lines, no payments".
+        for key in ("discount", "discount_type", "description"):
+            result.pop(key, None)
+        return result
     lines = invoice.get("lines")
     result["lines"] = (
         [_line_to_dict(x) for x in lines] if isinstance(lines, list) else []
@@ -250,7 +269,7 @@ def _list_invoices_action(
         envelope = as_dict(plugin_request("get", "/invoices.json", params=params))
         raw = envelope.get("invoices")
         raw = raw if isinstance(raw, list) else []
-        invoices = [_invoice_to_dict(x) for x in raw[:limit]]
+        invoices = [_invoice_to_dict(x, summary=True) for x in raw[:limit]]
         return {
             "invoices": invoices,
             "pagination": _pagination_info(
@@ -292,6 +311,7 @@ def _create_invoice_action(
     contact_id: Optional[int] = None,
     currency: Optional[str] = None,
     description: Optional[str] = None,
+    due_date: Optional[str] = None,
     lines: Optional[List[Dict[str, Any]]] = None,
     **_: Any,
 ) -> Dict[str, Any]:
@@ -317,6 +337,10 @@ def _create_invoice_action(
         return status
     if contact_id is not None and not _is_positive_int(contact_id):
         return {"error": "contact_id must be a positive integer."}
+    if due_date is not None:
+        problem = _date_problem(due_date, "due_date")
+        if problem:
+            return {"error": problem}
     body: Dict[str, Any] = {
         "number": number,
         "invoice_date": invoice_date,
@@ -328,6 +352,8 @@ def _create_invoice_action(
         body["currency"] = currency
     if description is not None:
         body["description"] = description
+    if due_date is not None:
+        body["due_date"] = due_date
     if lines is not None:
         checked = _validated_lines(lines)
         if isinstance(checked, dict):
@@ -384,6 +410,11 @@ def _update_invoice_action(
         if isinstance(checked, dict):
             return checked
         filtered["lines_attributes"] = checked
+    for date_key in ("invoice_date", "due_date"):
+        if date_key in filtered:
+            problem = _date_problem(filtered[date_key], date_key)
+            if problem:
+                return {"error": problem}
     if "status_id" in filtered:
         status = _status_value(filtered["status_id"], allow_operators=False)
         if isinstance(status, dict):
@@ -548,15 +579,24 @@ def _create_payment_action(
             as_dict(payload).get("payment") or as_dict(payload).get("invoice_payment")
         )
         result = _payment_to_dict(payment) if payment else {"success": True}
-        # The plugin recomputes the invoice's status from its payments.
-        result["invoice"] = _invoice_state(_read_invoice(invoice_id))
-        return result
     except Exception as e:
         return _handle_redmine_error(
             e,
             f"adding a payment to invoice {invoice_id}",
             {"resource_type": "invoice", "resource_id": invoice_id},
         )
+    # The payment exists from here on. The plugin recomputes the invoice's
+    # status from its payments; if reading that back fails, say so instead of
+    # reporting a failure that would make the caller book the money twice.
+    try:
+        result["invoice"] = _invoice_state(_read_invoice(invoice_id))
+    except Exception:
+        result["invoice"] = None
+        result["note"] = (
+            "The payment was added, but the invoice could not be re-read to "
+            "show its new status; check it with manage_invoice get."
+        )
+    return result
 
 
 @offloaded
@@ -636,6 +676,7 @@ async def manage_invoice(
     invoice_date: Optional[str] = None,
     currency: Optional[str] = None,
     description: Optional[str] = None,
+    due_date: Optional[str] = None,
     lines: Optional[List[Dict[str, Any]]] = None,
     fields: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
@@ -643,7 +684,7 @@ async def manage_invoice(
 
     Actions: ``list``, ``get``, ``create``, ``update``, ``delete``. Requires
     ``REDMINE_INVOICES_ENABLED=true``, the RedmineUP Invoices plugin and the
-    ``invoices`` project module on the project.
+    ``contacts_invoices`` project module on the project.
 
     Statuses are fixed by the plugin and no endpoint lists them: ``estimate``
     (0), ``draft`` (1), ``sent`` (2), ``paid`` (3), ``canceled`` (4); names or
@@ -679,20 +720,24 @@ async def manage_invoice(
         invoice_date: ``create`` only, required. ``YYYY-MM-DD``.
         currency: ``create`` only. Currency code such as ``"USD"``.
         description: ``create`` only. Free text.
+        due_date: ``create`` only. ``YYYY-MM-DD``; ``update`` sets it through
+            ``fields``.
         lines: ``create``, ``update``. Invoice lines, each with any of
             ``description``, ``quantity``, ``price``, ``units``, ``tax``,
             ``position``. A line without ``id`` is ADDED (so sending the same
             lines twice duplicates them); ``{"id": N, ...}`` edits line N and
             ``{"id": N, "_destroy": true}`` removes it.
         fields: ``update`` only. Allowed keys: ``number``, ``subject``,
-            ``invoice_date``, ``currency``, ``description``, ``discount``,
-            ``discount_type``, ``status_id``, ``contact_id``,
-            ``order_number``. ``project_id`` is refused. The plugin resets the
-            discount to 0 when an update omits it, so this tool resends the
-            current discount unless ``fields`` sets one.
+            ``invoice_date``, ``due_date``, ``currency``, ``description``,
+            ``discount``, ``status_id``, ``contact_id``, ``order_number``.
+            ``project_id`` is refused. The plugin resets the discount to 0
+            when an update omits it, so this tool resends the current
+            discount unless ``fields`` sets one.
 
     Returns:
-        ``list`` ``{"invoices": [...], "pagination": {...}}``; ``get`` and
+        ``list`` ``{"invoices": [...], "pagination": {...}}`` (list items carry
+        no lines, payments, discount or description: use ``get`` for those);
+        ``get`` and
         ``create`` one invoice dict; ``update`` ``{"updated_fields": [...],
         "invoice": {...}}``; ``delete`` ``{"deleted": true, "invoice_id": N}``
         only when the invoice is gone; ``{"error": ...}`` otherwise. Deleting
@@ -714,6 +759,7 @@ async def manage_invoice(
         invoice_date=invoice_date,
         currency=currency,
         description=description,
+        due_date=due_date,
         lines=lines,
         fields=fields,
     )

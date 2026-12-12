@@ -643,3 +643,73 @@ def test_payment_writes_refused_in_read_only_and_delete_in_no_delete_mode():
         )
     )
     assert out["code"] == "DELETE_DISABLED" and rec.calls == []
+
+
+# ===========================================================================
+# Final review fixes (#498)
+# ===========================================================================
+
+
+def test_list_items_do_not_invent_lines_payments_or_discount():
+    summary = {
+        "id": 5,
+        "number": "INV-5",
+        "subject": "s",
+        "amount": "10.0",
+        "balance": "0.0",
+        "status": {"id": 1, "name": "Draft"},
+    }
+    rec = Recorder({"invoices": [summary], "total_count": 1})
+    out = run(rec, action="list")
+    item = out["invoices"][0]
+    for absent in ("lines", "payments", "discount", "discount_type", "description"):
+        assert absent not in item
+    assert item["id"] == 5 and item["balance_paid"] == "0.0"
+
+
+def test_get_still_returns_lines_and_payments():
+    out = run(Recorder({"invoice": _invoice()}), action="get", invoice_id=1)
+    assert out["lines"] and out["payments"]
+    assert out["discount"] == 10.0
+
+
+def test_discount_type_is_not_a_writable_field():
+    rec = Recorder()
+    out = run(rec, action="update", invoice_id=1, fields={"discount_type": 1})
+    assert "No writable fields" in out["error"] and rec.calls == []
+
+
+def test_create_sends_due_date_and_refuses_a_bad_one():
+    base = dict(
+        action="create",
+        project_id="cartly",
+        number="N-1",
+        invoice_date="2026-12-12",
+    )
+    rec = Recorder({"invoice": _invoice(7)})
+    run(rec, due_date="2027-01-11", **base)
+    assert rec.writes()[0][2]["body"]["invoice"]["due_date"] == "2027-01-11"
+    rec = Recorder()
+    out = run(rec, due_date="next week", **base)
+    assert "due_date" in out["error"] and rec.writes() == []
+
+
+def test_update_accepts_due_date_and_refuses_a_bad_one():
+    rec = Recorder({"invoice": _invoice()}, True, {"invoice": _invoice()})
+    out = run(rec, action="update", invoice_id=1, fields={"due_date": "2027-01-11"})
+    assert rec.writes()[0][2]["body"]["invoice"]["due_date"] == "2027-01-11"
+    assert out["updated_fields"] == ["due_date"]
+    rec = Recorder()
+    out = run(rec, action="update", invoice_id=1, fields={"due_date": "2027-13-45"})
+    assert "due_date" in out["error"] and rec.calls == []
+
+
+def test_payment_create_survives_a_failed_follow_up_read():
+    rec = Recorder({"payment": _payment(11)}, ForbiddenError())
+    out = run_payment(
+        rec, action="create", invoice_id=1, amount=5, payment_date="2026-12-12"
+    )
+    assert out["id"] == 11
+    assert out["invoice"] is None
+    assert "could not be re-read" in out["note"]
+    assert "error" not in out
