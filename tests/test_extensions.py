@@ -875,6 +875,8 @@ class TestAntiDriftWithAnExtensionLoaded:
         # are on here.
         monkeypatch.setenv("REDMINE_HELPDESK_TICKETS_ENABLED", "true")
         monkeypatch.setenv("REDMINE_ORDERS_ENABLED", "true")
+        monkeypatch.setenv("REDMINE_INVOICES_ENABLED", "true")
+        monkeypatch.setenv("REDMINE_FINANCE_ENABLED", "true")
         monkeypatch.setenv("REDMINE_MCP_READ_ONLY", "false")
         enforced = set()
         for entry in TOOL_SCOPES.values():

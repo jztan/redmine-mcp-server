@@ -359,3 +359,95 @@ class TestAdvertisedScopes:
         assert "add_contacts" not in scopes
         assert "edit_contacts" not in scopes
         assert "delete_contacts" not in scopes
+
+
+# ---------------------------------------------------------------------------
+# RedmineUP Invoices and Finance (#498)
+# ---------------------------------------------------------------------------
+
+_INVOICE_READ = {"view_invoices"}
+_INVOICE_WRITE = {
+    "add_invoices",
+    "edit_invoices",
+    "delete_invoices",
+    "edit_invoice_payments",
+}
+_FINANCE_READ = {"view_finances"}
+_FINANCE_WRITE = {
+    "add_operations",
+    "edit_operations",
+    "delete_operations",
+    "edit_accounts",
+    "delete_accounts",
+}
+
+
+def _clean_env(monkeypatch):
+    for name in (
+        "REDMINE_MCP_READ_ONLY",
+        "REDMINE_INVOICES_ENABLED",
+        "REDMINE_FINANCE_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.unit
+class TestInvoicesFinanceScopes:
+    def test_constants_hold_the_plugin_permissions(self):
+        from redmine_mcp_server import oauth_scopes as m
+
+        assert set(m.INVOICES_READ_SCOPES) == _INVOICE_READ
+        assert set(m.INVOICES_WRITE_SCOPES) == _INVOICE_WRITE
+        assert set(m.FINANCE_READ_SCOPES) == _FINANCE_READ
+        assert set(m.FINANCE_WRITE_SCOPES) == _FINANCE_WRITE
+
+    def test_nothing_advertised_with_both_flags_off(self, monkeypatch):
+        _clean_env(monkeypatch)
+        from redmine_mcp_server.oauth_scopes import advertised_scopes
+
+        scopes = set(advertised_scopes())
+        assert not scopes & (
+            _INVOICE_READ | _INVOICE_WRITE | _FINANCE_READ | _FINANCE_WRITE
+        )
+
+    def test_invoices_flag_advertises_only_invoice_scopes(self, monkeypatch):
+        _clean_env(monkeypatch)
+        monkeypatch.setenv("REDMINE_INVOICES_ENABLED", "true")
+        from redmine_mcp_server.oauth_scopes import advertised_scopes
+
+        scopes = set(advertised_scopes())
+        assert (_INVOICE_READ | _INVOICE_WRITE) <= scopes
+        assert not scopes & (_FINANCE_READ | _FINANCE_WRITE)
+
+    def test_finance_flag_advertises_only_finance_scopes(self, monkeypatch):
+        _clean_env(monkeypatch)
+        monkeypatch.setenv("REDMINE_FINANCE_ENABLED", "true")
+        from redmine_mcp_server.oauth_scopes import advertised_scopes
+
+        scopes = set(advertised_scopes())
+        assert (_FINANCE_READ | _FINANCE_WRITE) <= scopes
+        assert not scopes & (_INVOICE_READ | _INVOICE_WRITE)
+
+    def test_read_only_mode_drops_the_write_lists(self, monkeypatch):
+        _clean_env(monkeypatch)
+        monkeypatch.setenv("REDMINE_INVOICES_ENABLED", "true")
+        monkeypatch.setenv("REDMINE_FINANCE_ENABLED", "true")
+        monkeypatch.setenv("REDMINE_MCP_READ_ONLY", "true")
+        from redmine_mcp_server.oauth_scopes import advertised_scopes
+
+        scopes = set(advertised_scopes())
+        assert (_INVOICE_READ | _FINANCE_READ) <= scopes
+        assert not scopes & (_INVOICE_WRITE | _FINANCE_WRITE)
+
+    def test_own_record_and_mailing_permissions_are_never_in_the_new_lists(self):
+        from redmine_mcp_server import oauth_scopes as m
+
+        new = (
+            *m.INVOICES_READ_SCOPES,
+            *m.INVOICES_WRITE_SCOPES,
+            *m.FINANCE_READ_SCOPES,
+            *m.FINANCE_WRITE_SCOPES,
+        )
+        assert not [s for s in new if s.startswith("edit_own_")]
+        assert "send_invoices" not in new
+        assert not [s for s in new if s.startswith("import_")]
