@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Version custom fields. `list_redmine_versions` and `manage_redmine_version`
+  now return each version's `custom_fields` (`[{"id", "name", "value"}]`),
+  which Redmine already sent but the server dropped, and
+  `manage_redmine_version` accepts `custom_fields` on `create` and `update`.
 - RedmineUP Invoices and Finance support, each behind its own flag.
   `REDMINE_INVOICES_ENABLED` lists `manage_invoice` (list, get, create, update,
   delete, with invoice lines) and `manage_invoice_payment` (list, get, create,

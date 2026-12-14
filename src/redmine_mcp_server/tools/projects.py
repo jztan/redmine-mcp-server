@@ -58,6 +58,11 @@ def _version_to_dict(version: Any) -> Dict[str, Any]:
         ),
         "created_on": _safe_isoformat(getattr(version, "created_on", None)),
         "updated_on": _safe_isoformat(getattr(version, "updated_on", None)),
+        # Redmine renders version custom values on GET /versions/:id.json and
+        # /projects/:id/versions.json (render_api_custom_values over
+        # visible_custom_field_values), already limited to what the caller
+        # may see.
+        "custom_fields": _custom_fields_to_list(version),
     }
 
 
@@ -684,7 +689,8 @@ async def list_redmine_versions(
             When None, all versions are returned.
 
     Returns:
-        A list of version dictionaries. On failure, a dict with an
+        A list of version dictionaries, each with its ``custom_fields``
+        (``[{"id", "name", "value"}]``). On failure, a dict with an
         ``"error"`` key is returned (callers should check
         ``isinstance(result, dict)`` to distinguish failure from an
         empty list).
@@ -736,6 +742,7 @@ def _create_redmine_version_action(
     due_date: Optional[str] = None,
     sharing: Optional[str] = None,
     wiki_page_title: Optional[str] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     **_: Any,
 ) -> Dict[str, Any]:
     if status is not None and status not in _VALID_VERSION_STATUSES:
@@ -755,6 +762,8 @@ def _create_redmine_version_action(
         optional_fields["due_date"] = due_date
     if wiki_page_title is not None:
         optional_fields["wiki_page_title"] = wiki_page_title
+    if custom_fields is not None:
+        optional_fields["custom_fields"] = custom_fields
 
     try:
         version = _get_redmine_client().version.create(
@@ -780,6 +789,7 @@ def _update_redmine_version_action(
     due_date: Optional[str] = None,
     sharing: Optional[str] = None,
     wiki_page_title: Optional[str] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     **_: Any,
 ) -> Dict[str, Any]:
     if status is not None and status not in _VALID_VERSION_STATUSES:
@@ -794,6 +804,7 @@ def _update_redmine_version_action(
         "due_date": due_date,
         "sharing": sharing,
         "wiki_page_title": wiki_page_title,
+        "custom_fields": custom_fields,
     }
     update_fields = {k: v for k, v in _candidates.items() if v is not None}
 
@@ -853,6 +864,7 @@ async def manage_redmine_version(
     due_date: Optional[str] = None,
     sharing: Optional[str] = None,
     wiki_page_title: Optional[str] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Create, update, or delete a Redmine version (milestone/roadmap entry).
 
@@ -873,9 +885,13 @@ async def manage_redmine_version(
             ``hierarchy``, ``tree``, ``system``. Defaults to ``none`` on
             create.
         wiki_page_title: Associated wiki page title.
+        custom_fields: Version custom field values, as Redmine's own list
+            of ``{"id": N, "value": ...}`` entries. Only fields whose type
+            is "Versions" apply; Redmine ignores the others.
 
     Returns:
-        For ``create``/``update``: full version dictionary.
+        For ``create``/``update``: full version dictionary, including its
+        ``custom_fields``.
         For ``delete``: ``{"success": True, "version_id": ...,
         "message": "..."}``.
         On error: ``{"error": "..."}``.

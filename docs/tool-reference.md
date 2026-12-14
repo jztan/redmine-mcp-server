@@ -738,7 +738,7 @@ List versions (roadmap milestones) for a Redmine project. Useful for discovering
 - `project_id` (integer or string, required): The project ID (numeric) or identifier (string)
 - `status_filter` (string, optional): Filter by version status. Allowed values: `open`, `locked`, `closed`. Default: all versions
 
-**Returns:** List of version dictionaries
+**Returns:** List of version dictionaries. Each carries `custom_fields`, the version's custom field values the caller may see (`[]` when there are none)
 
 **Example:**
 ```json
@@ -753,7 +753,8 @@ List versions (roadmap milestones) for a Redmine project. Useful for discovering
     "wiki_page_title": "",
     "project": {"id": 1, "name": "My Project"},
     "created_on": "2026-01-01T10:00:00",
-    "updated_on": "2026-02-01T14:30:00"
+    "updated_on": "2026-02-01T14:30:00",
+    "custom_fields": [{"id": 7, "name": "Release type", "value": "Major"}]
   }
 ]
 ```
@@ -782,6 +783,7 @@ Create, update, or delete a Redmine version (roadmap milestone).
 - `due_date` (string, optional): Due date in `YYYY-MM-DD` format
 - `sharing` (string, optional): Sharing scope. Allowed values: `none`, `descendants`, `hierarchy`, `tree`, `system`. Defaults to `none` on create
 - `wiki_page_title` (string, optional): Associated wiki page title
+- `custom_fields` (array, optional): Version custom field values, as `[{"id": N, "value": ...}]`. Only custom fields of type "Versions" apply
 
 **Returns:**
 - `create`/`update`: full version dictionary (same shape as `list_redmine_versions` entries)
