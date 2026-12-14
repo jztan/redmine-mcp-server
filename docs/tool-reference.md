@@ -3738,17 +3738,18 @@ List, get, create, update, or delete invoices and their lines.
 - `invoice_id` (integer): Required for `get`, `update`, `delete`
 - `project_id` (integer or string): `list`: restrict to a project. `create`: required; the project must be active and have the invoices module. Redmine's own fallback files an invoice with an unknown or missing project in the first invoice project, so the tool checks the project itself and refuses instead
 - `contact_id` (integer): `list`: only this contact's invoices. `create`: the invoice's contact
-- `status_id` (integer or string): `list`: `0` Estimate, `1` Draft, `2` Sent, `3` Paid, `4` Canceled, or `"o"` (open), `"c"` (closed), `"*"` (any). The plugin hides Paid and Canceled invoices unless you pass `"c"` or `"*"`
+- `status_id` (integer or string): `list`: `0` Estimate, `1` Draft, `2` Sent, `3` Paid, `4` Canceled, or `"o"` (open), `"c"` (closed), `"*"` (any). The plugin hides Paid and Canceled invoices unless you pass `"c"` or `"*"`, and a `list` without `status_id` says so in its `note`
 - `search` (string): `list`: free-text search
 - `limit` (integer, 1 to 100, default 100), `offset` (integer, default 0): `list` paging
 - `number`, `invoice_date` (`YYYY-MM-DD`), `due_date` (`YYYY-MM-DD`), `currency`, `description`: `create` fields
 - `lines` (list of objects): invoice lines. Allowed keys: `id`, `description`, `quantity`, `price`, `units`, `tax`, `position`, `_destroy`. On `update`, give a line's `id` to change it and `"_destroy": true` to remove it
-- `fields` (object): `update`: the keys to change. Allowed: `number`, `subject`, `invoice_date`, `due_date`, `currency`, `description`, `discount`, `status_id`, `contact_id`, `order_number`; `project_id` is refused because an invoice does not move
+- `custom_fields` (list of `{"id": N, "value": ...}`): `create`: invoice custom field values; a multiple field takes a list as its value. A required invoice custom field must be set here or the create fails. The ids are in the `custom_fields` of any invoice
+- `fields` (object): `update`: the keys to change. Allowed: `number`, `subject`, `invoice_date`, `due_date`, `currency`, `description`, `discount`, `status_id`, `contact_id`, `order_number`, `custom_fields`; `project_id` is refused because an invoice does not move
 
 **Returns:**
-- `list`: `{"invoices": [...], "pagination": {...}}`. List items carry no `lines`, `payments`, `discount` or `description`, because the plugin's list view omits them; use `get` for those
-- `get` and `create`: the invoice with `number`, `invoice_date`, `due_date`, `currency`, `amount`, `balance_paid` (the amount **paid**, not the amount owed), `status`, `contact`, `project`, `lines` and `payments`
-- `update`: `{"updated_fields": [...], "invoice": {...}}` from a re-read
+- `list`: `{"invoices": [...], "pagination": {...}}`, plus a `note` when the open-only default applied. List items carry no `lines`, `payments`, `discount` or `description`, because the plugin's list view omits them; use `get` for those
+- `get` and `create`: the invoice with `number`, `invoice_date`, `due_date`, `currency`, `amount`, `balance_paid` (the amount **paid**, not the amount owed), `status`, `contact`, `project`, `custom_fields`, `lines` and `payments`
+- `update`: `{"updated_fields": [...], "not_applied": [...], "invoice": {...}}` from a re-read. `updated_fields` lists only the keys the re-read confirms; a key the plugin dropped without an error (one the user may not change, or one the installed version does not have) is in `not_applied`, and one the re-read cannot confirm is in `unverified`
 - `delete`: `{"deleted": true, "invoice_id": N}` only after a re-read shows 404
 - Error: `{"error": "..."}`
 
@@ -3762,7 +3763,7 @@ List, get, add, or delete an invoice's payments. The plugin has no payment updat
 
 **Parameters:** `action` (`list`, `get`, `create`, `delete`); `invoice_id` (`list` filter; required for `create` and `delete`); `payment_id` (`get`, `delete`); `amount` (number above 0, `create`); `payment_date` (`YYYY-MM-DD`, required for `create`); `description` (`create`); `limit` and `offset` (`list`).
 
-**Returns:** `list` `{"payments": [...], "pagination": {...}}`; `get` one payment; `create` the payment plus `invoice` (`id`, `status`, `balance_paid`); `delete` `{"deleted": true, "payment_id": N, "invoice": {...}}`.
+**Returns:** `list` `{"payments": [...], "pagination": {...}}`; `get` one payment (its `invoice` is `{id, number}`); `create` the payment plus `invoice` (`id`, `status`, `balance_paid`); `delete` `{"deleted": true, "payment_id": N, "invoice": {...}}`.
 
 **Notes:**
 - A payment changes the invoice's status by itself: one that covers the amount sets it to Paid, and deleting it leaves the invoice Sent, not Draft. Both calls return the new state.
@@ -3783,14 +3784,15 @@ List, get, create, update, or delete finance accounts.
 
 List, get, create, update, or delete income and expense operations.
 
-**Parameters:** `action`; `operation_id` (`get`, `update`, `delete`); `project_id`, `account_id`, `contact_id`, `operation_type` (`income` or `expense`), `limit`, `offset` (`list` filters and paging); for `create`: `project_id`, `account_id` (an account of that project), `category_id`, `amount` (above 0), `operation_date` (`YYYY-MM-DD`) are required, and `income` (false books an expense; omitted means income), `contact_id`, `description` are optional; `fields` (`update`, allowed keys `amount`, `operation_date`, `description`, `category_id`, `income`, `contact_id`; an operation cannot be moved to another account).
+**Parameters:** `action`; `operation_id` (`get`, `update`, `delete`); `project_id`, `account_id`, `contact_id`, `operation_type` (`income` or `expense`), `approved` (`true`, `false` or `"any"`), `limit`, `offset` (`list` filters and paging); for `create`: `project_id`, `account_id` (an account of that project), `category_id`, `amount` (above 0), `operation_date` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`) are required, and `income` (false books an expense; omitted means income), `contact_id`, `description`, `custom_fields` (`[{"id": N, "value": ...}]`) are optional; `fields` (`update`, allowed keys `amount`, `operation_date`, `description`, `category_id`, `income`, `contact_id`, `is_approved`, `custom_fields`; an operation cannot be moved to another account).
 
-**Returns:** `list` `{"operations": [...], "pagination": {...}}`; `get` and `create` one operation (`is_income`, `is_approved`, `amount`, `currency`, `operation_date`, `category`, `account`, `author`); `update` `{"applied": [...], "not_applied": [...], "operation": {...}}`; `delete` `{"deleted": true, "operation_id": N}`.
+**Returns:** `list` `{"operations": [...], "pagination": {...}}`, plus a `note` when the plugin ignored `approved`; `get` and `create` one operation (`is_income`, `is_approved`, `amount`, `currency`, `operation_date`, `category`, `account`, `author`, `custom_fields`); `update` `{"applied": [...], "not_applied": [...], "operation": {...}}`; `delete` `{"deleted": true, "operation_id": N}`.
 
 **Notes:**
 - **Redmine's REST API cannot list operation categories.** `create` needs a `category_id` you already know: read it from an existing operation's `category.id`, or from Redmine's Finance settings. An unknown category is a validation error, not a silent success.
+- **Approval.** When "operations approval" is on in the Finance settings, a new operation starts unapproved and the plugin lists only approved ones. Pass `approved=false` (or `"any"`) to see the others, and approve one with `update` and `fields={"is_approved": true}` (needs `approve_operations`). An approved operation can no longer be deleted. With approval off, every operation is approved and the plugin ignores the filter; the tool then filters the rows itself and says so in `note`.
 - An operation linked to an invoice payment accepts only an approval change; `update` reports the other keys under `not_applied`.
-- `operation_date` is stored in the user's time zone and returned in UTC, so an update can read back a day off; `update` lists such a key under `unverified` instead of `not_applied`.
+- `operation_date` is a date and time, parsed in the user's time zone and returned in UTC, so an update can read back shifted by that offset (a day off for a bare date); `update` lists such a key under `unverified` instead of `not_applied`.
 - Writes can send a notification mail when the Finance event `finance_account_updated` is enabled in Redmine's settings.
 
 ## Meta

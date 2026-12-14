@@ -326,7 +326,7 @@ def test_update_sends_an_explicit_discount_as_given():
 
 
 def test_update_drops_keys_outside_the_whitelist():
-    rec = Recorder({"invoice": _invoice()}, True, {"invoice": _invoice()})
+    rec = Recorder({"invoice": _invoice()}, True, {"invoice": _invoice(subject="s")})
     out = run(
         rec,
         action="update",
@@ -695,7 +695,8 @@ def test_create_sends_due_date_and_refuses_a_bad_one():
 
 
 def test_update_accepts_due_date_and_refuses_a_bad_one():
-    rec = Recorder({"invoice": _invoice()}, True, {"invoice": _invoice()})
+    after = _invoice(due_date="2027-01-11")
+    rec = Recorder({"invoice": _invoice()}, True, {"invoice": after})
     out = run(rec, action="update", invoice_id=1, fields={"due_date": "2027-01-11"})
     assert rec.writes()[0][2]["body"]["invoice"]["due_date"] == "2027-01-11"
     assert out["updated_fields"] == ["due_date"]
@@ -713,3 +714,112 @@ def test_payment_create_survives_a_failed_follow_up_read():
     assert out["invoice"] is None
     assert "could not be re-read" in out["note"]
     assert "error" not in out
+
+
+# ===========================================================================
+# Follow-ups from live testing on another instance (#498)
+# ===========================================================================
+
+_CF = [{"id": 7, "name": "Booked on", "value": "2026-12-15"}]
+
+
+def test_payment_keeps_the_invoice_number():
+    out = inv._payment_to_dict(
+        {"id": 2, "amount": "5.0", "invoice": {"id": 1, "number": "INV-1"}}
+    )
+    assert out["invoice"] == {"id": 1, "number": "INV-1"}
+    assert inv._payment_to_dict({"id": 2})["invoice"] is None
+
+
+def test_invoice_custom_fields_are_returned_on_get_and_list():
+    rec = Recorder({"invoice": _invoice(custom_fields=_CF)})
+    out = run(rec, action="get", invoice_id=1)
+    assert out["custom_fields"] == _CF
+    rec = Recorder({"invoices": [_invoice(custom_fields=_CF)], "total_count": 1})
+    out = run(rec, action="list", status_id="*")
+    assert out["invoices"][0]["custom_fields"] == _CF
+    assert _invoice_to_dict(_invoice())["custom_fields"] == []
+
+
+def test_create_sends_custom_fields():
+    rec = Recorder({"invoice": _invoice(custom_fields=_CF)})
+    out = run(
+        rec,
+        action="create",
+        project_id="cartly",
+        number="INV-2",
+        invoice_date="2026-12-15",
+        custom_fields=[{"id": 7, "value": "2026-12-15"}],
+    )
+    body = rec.writes()[0][2]["body"]["invoice"]
+    assert body["custom_fields"] == [{"id": 7, "value": "2026-12-15"}]
+    assert out["custom_fields"] == _CF
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [[], [{"id": 7}], [{"id": "7", "value": "x"}], [{"id": 7, "value": 1, "x": 1}]],
+)
+def test_create_refuses_bad_custom_fields_before_any_request(bad):
+    rec = Recorder()
+    out = run(
+        rec,
+        action="create",
+        project_id="cartly",
+        number="INV-2",
+        invoice_date="2026-12-15",
+        custom_fields=bad,
+    )
+    assert "custom_fields" in out["error"] and rec.calls == []
+
+
+def test_update_custom_fields_reports_what_the_re_read_kept():
+    wanted = [{"id": 7, "value": "2026-12-15"}]
+    rec = Recorder(
+        {"invoice": _invoice()}, True, {"invoice": _invoice(custom_fields=_CF)}
+    )
+    out = run(rec, action="update", invoice_id=1, fields={"custom_fields": wanted})
+    assert rec.writes()[0][2]["body"]["invoice"]["custom_fields"] == wanted
+    assert out["updated_fields"] == ["custom_fields"] and out["not_applied"] == []
+    stale = [{"id": 7, "name": "Booked on", "value": ""}]
+    rec = Recorder(
+        {"invoice": _invoice()}, True, {"invoice": _invoice(custom_fields=stale)}
+    )
+    out = run(rec, action="update", invoice_id=1, fields={"custom_fields": wanted})
+    assert out["updated_fields"] == [] and out["not_applied"] == ["custom_fields"]
+
+
+def test_update_a_field_the_plugin_dropped_is_not_reported_as_updated():
+    # Invoices 4.2.12 has no subject: the update succeeds and nothing changes.
+    rec = Recorder(
+        {"invoice": _invoice(subject="")}, True, {"invoice": _invoice(subject="")}
+    )
+    out = run(
+        rec,
+        action="update",
+        invoice_id=1,
+        fields={"subject": "New subject", "currency": "EUR"},
+    )
+    assert out["updated_fields"] == []
+    assert out["not_applied"] == ["subject", "currency"]
+
+
+def test_update_checks_line_changes():
+    before = _invoice()
+    added = _invoice(
+        lines=before["lines"] + [{"id": 9, "quantity": "1.0", "price": "5.0"}]
+    )
+    rec = Recorder({"invoice": before}, True, {"invoice": added})
+    out = run(rec, action="update", invoice_id=1, lines=[{"quantity": 1, "price": 5}])
+    assert out["updated_fields"] == ["lines_attributes"]
+    rec = Recorder({"invoice": before}, True, {"invoice": before})
+    out = run(rec, action="update", invoice_id=1, lines=[{"id": 3, "_destroy": True}])
+    assert out["not_applied"] == ["lines_attributes"]
+
+
+def test_list_says_when_the_open_only_default_applied():
+    rec = Recorder({"invoices": [], "total_count": 0})
+    out = run(rec, action="list")
+    assert 'status_id="*"' in out["note"]
+    rec = Recorder({"invoices": [], "total_count": 0})
+    assert "note" not in run(rec, action="list", status_id="o")

@@ -10,7 +10,7 @@ every write re-reads the record and reports what it found.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import Field
@@ -35,6 +35,11 @@ from .._validation import (
     _reject_non_scalar_filter_values,
 )
 from ..server import mcp
+from ._plugin_custom_fields import (
+    custom_fields_out,
+    custom_fields_problem,
+    custom_fields_state,
+)
 
 _FINANCE_DISABLED_ERROR = {
     "error": (
@@ -56,9 +61,14 @@ _OPERATION_WRITABLE_FIELDS = (
     "category_id",
     "income",
     "contact_id",
+    "is_approved",
+    "custom_fields",
 )
 _OPERATION_TYPES = {"income": 1, "expense": 0}
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATETIME_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$")
+# The widest gap between a user's time zone and UTC (UTC-12 to UTC+14).
+_MAX_ZONE_OFFSET_SECONDS = 14 * 3600
 _LIMIT_CAP = 100
 _NO_CATEGORY_LIST = (
     "Redmine's REST API cannot list operation categories; use the category id "
@@ -268,6 +278,7 @@ def _operation_to_dict(operation: Any) -> Dict[str, Any]:
         "assigned_to": _named_ref(operation.get("assigned_to")) or None,
         "created_at": _safe_isoformat(operation.get("created_at")),
         "updated_at": _safe_isoformat(operation.get("updated_at")),
+        "custom_fields": custom_fields_out(operation),
     }
 
 
@@ -290,6 +301,20 @@ def _checked_date(value: Any, name: str) -> Optional[str]:
     return None
 
 
+def _checked_operation_date(value: Any) -> Optional[str]:
+    """An error message unless ``value`` is ``YYYY-MM-DD`` or with ``HH:MM``."""
+    if isinstance(value, str) and _DATETIME_PATTERN.match(value):
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return "operation_date is not a real date and time."
+        return None
+    problem = _checked_date(value, "operation_date")
+    if problem and "YYYY-MM-DD" in problem:
+        return "operation_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM."
+    return problem
+
+
 def _checked_amount(value: Any) -> Optional[str]:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         return "amount must be a number greater than 0."
@@ -301,14 +326,17 @@ def _field_errors(fields: Dict[str, Any]) -> Optional[str]:
     if "amount" in fields and _checked_amount(fields["amount"]):
         return _checked_amount(fields["amount"])
     if "operation_date" in fields:
-        problem = _checked_date(fields["operation_date"], "operation_date")
+        problem = _checked_operation_date(fields["operation_date"])
         if problem:
             return problem
     for key in ("category_id", "account_id", "contact_id"):
         if key in fields and not _is_positive_int(fields[key]):
             return f"{key} must be a positive integer."
-    if "income" in fields and not isinstance(fields["income"], bool):
-        return "income must be true or false."
+    for key in ("income", "is_approved"):
+        if key in fields and not isinstance(fields[key], bool):
+            return f"{key} must be true or false."
+    if "custom_fields" in fields:
+        return custom_fields_problem(fields["custom_fields"])
     return None
 
 
@@ -320,16 +348,11 @@ def _operation_state(after: Dict[str, Any], key: str, wanted: Any) -> Optional[b
         except (TypeError, ValueError):
             return False
     if key == "operation_date":
-        # The plugin parses the date in the user's time zone and the API
-        # renders UTC, so a change can read back a day earlier or later.
-        try:
-            seen = date.fromisoformat(str(after.get("operation_date") or "")[:10])
-            asked = date.fromisoformat(str(wanted))
-        except ValueError:
-            return False
-        if seen == asked:
-            return True
-        return None if abs((seen - asked).days) == 1 else False
+        return _operation_date_state(after.get("operation_date"), wanted)
+    if key == "is_approved":
+        return after.get("is_approved") == wanted
+    if key == "custom_fields":
+        return custom_fields_state(after, wanted)
     if key == "description":
         return (after.get("description") or "") == wanted
     if key == "income":
@@ -341,12 +364,73 @@ def _operation_state(after: Dict[str, Any], key: str, wanted: Any) -> Optional[b
     return ref.get("id") == wanted
 
 
+def _operation_date_state(seen_raw: Any, wanted: str) -> Optional[bool]:
+    """Compare a re-read ``operation_date`` with the value sent.
+
+    The plugin parses the value in the user's time zone and the API renders
+    UTC, so the stored moment can differ from what was sent by up to a time
+    zone offset. An exact match is applied; a gap a time zone could explain is
+    ``None`` (unverified); anything else is not applied.
+    """
+    text = str(seen_raw or "")
+    if len(wanted) == 10:
+        try:
+            seen_day = date.fromisoformat(text[:10])
+            asked_day = date.fromisoformat(wanted)
+        except ValueError:
+            return False
+        if seen_day == asked_day:
+            return True
+        return None if abs((seen_day - asked_day).days) == 1 else False
+    try:
+        seen = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        asked = datetime.fromisoformat(wanted)
+    except ValueError:
+        return False
+    if seen.tzinfo is not None:
+        seen = seen.astimezone(timezone.utc).replace(tzinfo=None)
+    gap = abs((seen - asked).total_seconds())
+    if gap == 0:
+        return True
+    return None if gap <= _MAX_ZONE_OFFSET_SECONDS else False
+
+
+def _approval_query(
+    approved: Any, params: Dict[str, Any], filters: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Build the long-form ``f[]`` query that can widen the approval filter.
+
+    With approval enabled in the Finance settings, the plugin lists only
+    approved operations, and its short ``is_approved=*`` filter is not
+    understood. The long form (``set_filter``, ``f[]``, ``op[...]``,
+    ``v[...][]``) replaces the default filter but also ignores the short
+    filters, so the other filters move into it too.
+    """
+    query: Dict[str, Any] = {
+        k: v for k, v in params.items() if k in ("limit", "offset", "project_id")
+    }
+    names = ["is_approved"]
+    query["set_filter"] = 1
+    if approved == "any":
+        query["op[is_approved]"] = "*"
+    else:
+        query["op[is_approved]"] = "="
+        query["v[is_approved][]"] = ["1" if approved else "0"]
+    for key, value in filters.items():
+        names.append(key)
+        query[f"op[{key}]"] = "="
+        query[f"v[{key}][]"] = [str(value)]
+    query["f[]"] = names
+    return query
+
+
 @offloaded
 def _list_operations_action(
     project_id: Optional[Union[str, int]] = None,
     account_id: Optional[int] = None,
     contact_id: Optional[int] = None,
     operation_type: Optional[str] = None,
+    approved: Any = None,
     limit: int = _LIMIT_CAP,
     offset: int = 0,
     **_: Any,
@@ -355,6 +439,10 @@ def _list_operations_action(
         return {"error": f"limit must be an integer from 1 to {_LIMIT_CAP}."}
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         return {"error": "offset must be a non-negative integer."}
+    if approved is not None and approved not in (True, False, "any"):
+        return {"error": 'approved must be true, false or "any".'}
+    if isinstance(approved, int) and not isinstance(approved, bool):
+        return {"error": 'approved must be true, false or "any".'}
     supplied = {
         key: value
         for key, value in (
@@ -392,12 +480,35 @@ def _list_operations_action(
             params[key] = value
     if operation_type is not None:
         params["operation_type"] = _OPERATION_TYPES[operation_type]
+    if approved is not None:
+        params = _approval_query(
+            approved,
+            params,
+            {
+                k: params[k]
+                for k in ("account_id", "contact_id", "operation_type")
+                if k in params
+            },
+        )
     try:
         envelope = as_dict(plugin_request("get", "/operations.json", params=params))
         raw = envelope.get("operations")
         raw = raw if isinstance(raw, list) else []
         operations = [_operation_to_dict(x) for x in raw[:limit]]
-        return {
+        note = None
+        if isinstance(approved, bool):
+            # With approval off in the Finance settings the plugin has no
+            # approval filter, ignores it, and approves every operation.
+            kept = [o for o in operations if o.get("is_approved") is approved]
+            if len(kept) != len(operations):
+                note = (
+                    "The plugin ignored the approval filter (operation approval "
+                    "is off in the Finance settings, so every operation is "
+                    "approved); the rows were filtered here, and pagination "
+                    "counts the unfiltered list."
+                )
+            operations = kept
+        result: Dict[str, Any] = {
             "operations": operations,
             "pagination": _pagination_info(
                 limit=_payload_int(envelope.get("limit"), minimum=1) or limit,
@@ -406,6 +517,9 @@ def _list_operations_action(
                 total=_payload_int(envelope.get("total_count"), minimum=0),
             ),
         }
+        if note:
+            result["note"] = note
+        return result
     except Exception as e:
         return _handle_redmine_error(
             e, "listing finance operations", {"resource_type": "operations"}
@@ -441,6 +555,7 @@ def _create_operation_action(
     income: Optional[bool] = None,
     contact_id: Optional[int] = None,
     description: Optional[str] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     **_: Any,
 ) -> Dict[str, Any]:
     if project_id is None:
@@ -452,7 +567,9 @@ def _create_operation_action(
     if amount is None:
         return {"error": "amount is required."}
     if operation_date is None:
-        return {"error": "operation_date is required, as YYYY-MM-DD."}
+        return {
+            "error": "operation_date is required, as YYYY-MM-DD or YYYY-MM-DD HH:MM."
+        }
     body: Dict[str, Any] = {
         "account_id": account_id,
         "category_id": category_id,
@@ -463,6 +580,8 @@ def _create_operation_action(
         body["income"] = income
     if contact_id is not None:
         body["contact_id"] = contact_id
+    if custom_fields is not None:
+        body["custom_fields"] = custom_fields
     problem = _field_errors(body)
     if problem:
         return {"error": problem}
@@ -668,8 +787,10 @@ async def manage_finance_operation(
     income: Optional[bool] = None,
     description: Optional[str] = None,
     operation_type: Optional[Literal["income", "expense"]] = None,
+    approved: Optional[Union[bool, Literal["any"]]] = None,
     limit: Annotated[int, Field(ge=1, le=100)] = 100,
     offset: Annotated[int, Field(ge=0)] = 0,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     fields: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """RedmineUP Finance plugin operations tool. Combined CRUD-by-action.
@@ -688,6 +809,12 @@ async def manage_finance_operation(
     A write may send a notification mail when the Finance event
     ``finance_account_updated`` is enabled in Redmine's settings.
 
+    When operation approval is on in the Finance settings, a new operation
+    starts unapproved and ``list`` shows only approved ones unless
+    ``approved`` says otherwise; approve one with ``update`` and
+    ``fields={"is_approved": true}`` (needs the approve_operations
+    permission). An approved operation can no longer be deleted.
+
     Args:
         action: Which operation to run.
         operation_id: The operation to act on. Required by ``get``,
@@ -702,21 +829,32 @@ async def manage_finance_operation(
         contact_id: ``list``: only operations of this contact. ``create``: the
             operation's contact.
         amount: ``create``: required, a number greater than 0.
-        operation_date: ``create``: required, ``YYYY-MM-DD``.
+        operation_date: ``create``: required, ``YYYY-MM-DD`` or
+            ``YYYY-MM-DD HH:MM``, in the Redmine user's time zone; it reads
+            back in UTC.
         income: ``create``: false books an expense; omitted means income.
         description: ``create`` only. Free text.
         operation_type: ``list`` only. ``"income"`` or ``"expense"``.
+        approved: ``list`` only. ``false`` lists only unapproved operations,
+            ``true`` only approved ones, ``"any"`` both. Omitted, the plugin's
+            default applies: approved only while approval is on.
         limit: ``list`` only. Operations per call, 1 to 100.
         offset: ``list`` only. Operations to skip.
+        custom_fields: ``create`` only (``update`` takes it in ``fields``).
+            Operation custom field values as ``[{"id": 7, "value": "x"}]``; a
+            multiple field takes a list as its value. The ids are those in
+            the ``custom_fields`` of any operation ``get``.
         fields: ``update`` only. Allowed keys: ``amount``, ``operation_date``,
-            ``description``, ``category_id``, ``income``, ``contact_id``. An
-            operation cannot be moved to another account. Any other key is
+            ``description``, ``category_id``, ``income``, ``contact_id``,
+            ``is_approved``, ``custom_fields``. An operation cannot be moved
+            to another account. Any other key is
             dropped without an error. ``operation_date`` is shown in UTC, so
             it can read back a day off in a non-UTC time zone; that key is
             then listed under ``unverified``.
 
     Returns:
-        ``list`` ``{"operations": [...], "pagination": {...}}``; ``get`` and
+        ``list`` ``{"operations": [...], "pagination": {...}}`` (plus a
+        ``note`` when the plugin ignored ``approved``); ``get`` and
         ``create`` one operation dict; ``update`` ``{"applied": [...],
         "not_applied": [...], "operation": {...}}`` (plus ``unverified`` for a
         key the response cannot confirm); ``delete`` ``{"deleted": true,
@@ -737,7 +875,9 @@ async def manage_finance_operation(
         income=income,
         description=description,
         operation_type=operation_type,
+        approved=approved,
         limit=limit,
         offset=offset,
+        custom_fields=custom_fields,
         fields=fields,
     )
