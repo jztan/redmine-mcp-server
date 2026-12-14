@@ -521,3 +521,141 @@ def test_operation_update_cannot_move_it_to_another_account():
         fields={"account_id": 99},
     )
     assert "No writable fields" in out["error"] and rec.calls == []
+
+
+# ===========================================================================
+# Follow-ups from live testing on another instance (#498)
+# ===========================================================================
+
+_CF = [{"id": 8, "name": "Cost center", "value": "R&D"}]
+
+
+def test_operation_custom_fields_are_returned():
+    assert _operation_to_dict(_operation(custom_fields=_CF))["custom_fields"] == _CF
+    assert _operation_to_dict(_operation())["custom_fields"] == []
+
+
+def test_operation_create_sends_custom_fields_and_a_time():
+    rec = Recorder({"operation": _operation(6, custom_fields=_CF)})
+    out = call(
+        manage_finance_operation,
+        rec,
+        **{
+            **_CREATE,
+            "operation_date": "2026-12-15 14:30",
+            "custom_fields": [{"id": 8, "value": "R&D"}],
+        },
+    )
+    body = rec.writes()[0][2]["body"]["operation"]
+    assert body["operation_date"] == "2026-12-15 14:30"
+    assert body["custom_fields"] == [{"id": 8, "value": "R&D"}]
+    assert out["custom_fields"] == _CF
+
+
+@pytest.mark.parametrize(
+    "patch_",
+    [
+        {"operation_date": "2026-12-15 25:00"},
+        {"operation_date": "2026-12-15 2pm"},
+        {"custom_fields": [{"value": "x"}]},
+    ],
+)
+def test_operation_create_refuses_a_bad_time_or_custom_fields(patch_):
+    rec = Recorder()
+    out = call(manage_finance_operation, rec, **{**_CREATE, **patch_})
+    assert "error" in out and rec.writes() == []
+
+
+def _update(after, fields):
+    rec = Recorder(True, {"operation": after})
+    out = call(
+        manage_finance_operation, rec, action="update", operation_id=4, fields=fields
+    )
+    return rec, out
+
+
+def test_operation_update_approves():
+    rec, out = _update(_operation(4, is_approved=True), {"is_approved": True})
+    assert rec.writes()[0][2]["body"] == {"operation": {"is_approved": True}}
+    assert out["applied"] == ["is_approved"]
+    _, out = _update(_operation(4, is_approved=False), {"is_approved": True})
+    assert out["not_applied"] == ["is_approved"]
+    rec = Recorder()
+    out = call(
+        manage_finance_operation,
+        rec,
+        action="update",
+        operation_id=4,
+        fields={"is_approved": "yes"},
+    )
+    assert "is_approved" in out["error"] and rec.calls == []
+
+
+def test_operation_update_custom_fields_checked_against_the_re_read():
+    _, out = _update(
+        _operation(4, custom_fields=_CF), {"custom_fields": [{"id": 8, "value": "R&D"}]}
+    )
+    assert out["applied"] == ["custom_fields"]
+    _, out = _update(_operation(4), {"custom_fields": [{"id": 8, "value": "R&D"}]})
+    assert out["not_applied"] == ["custom_fields"]
+
+
+@pytest.mark.parametrize(
+    "seen,state",
+    [
+        ("2026-12-15T14:30:00+00:00", "applied"),
+        ("2026-12-15T06:30:00Z", "unverified"),  # sent from UTC+8
+        ("2026-12-01T14:30:00+00:00", "not_applied"),
+    ],
+)
+def test_operation_update_with_a_time(seen, state):
+    _, out = _update(
+        _operation(4, operation_date=seen), {"operation_date": "2026-12-15 14:30"}
+    )
+    assert out[state] == ["operation_date"]
+
+
+def test_operation_list_approved_any_uses_the_long_filter_form():
+    rec = Recorder({"operations": [_operation(is_approved=False)], "total_count": 1})
+    out = call(
+        manage_finance_operation,
+        rec,
+        action="list",
+        project_id="cartly",
+        account_id=2,
+        operation_type="income",
+        approved="any",
+    )
+    assert rec.calls[0][2]["params"] == {
+        "limit": 100,
+        "project_id": "cartly",
+        "set_filter": 1,
+        "f[]": ["is_approved", "account_id", "operation_type"],
+        "op[is_approved]": "*",
+        "op[account_id]": "=",
+        "v[account_id][]": ["2"],
+        "op[operation_type]": "=",
+        "v[operation_type][]": ["1"],
+    }
+    assert out["operations"][0]["is_approved"] is False and "note" not in out
+
+
+def test_operation_list_unapproved_only():
+    rec = Recorder({"operations": [_operation(is_approved=False)], "total_count": 1})
+    out = call(manage_finance_operation, rec, action="list", approved=False)
+    params = rec.calls[0][2]["params"]
+    assert params["op[is_approved]"] == "=" and params["v[is_approved][]"] == ["0"]
+    assert len(out["operations"]) == 1 and "note" not in out
+
+
+def test_operation_list_approval_filter_ignored_when_approval_is_off():
+    rec = Recorder({"operations": [_operation(is_approved=True)], "total_count": 1})
+    out = call(manage_finance_operation, rec, action="list", approved=False)
+    assert out["operations"] == [] and "approval is off" in out["note"]
+
+
+@pytest.mark.parametrize("bad", [1, 0, "yes", "ANY"])
+def test_operation_list_refuses_a_bad_approved_value(bad):
+    rec = Recorder()
+    out = call(manage_finance_operation, rec, action="list", approved=bad)
+    assert "approved" in out["error"] and rec.calls == []

@@ -34,6 +34,11 @@ from .._validation import (
     _reject_non_scalar_filter_values,
 )
 from ..server import mcp
+from ._plugin_custom_fields import (
+    custom_fields_out,
+    custom_fields_problem,
+    custom_fields_state,
+)
 
 _INVOICES_DISABLED_ERROR = {
     "error": (
@@ -67,6 +72,7 @@ _INVOICE_WRITABLE_FIELDS = (
     "status_id",
     "contact_id",
     "order_number",
+    "custom_fields",
     "lines_attributes",
 )
 _LINE_KEYS = frozenset(
@@ -87,6 +93,11 @@ def _date_problem(value: Any, name: str) -> Optional[str]:
 
 
 _LIMIT_CAP = 100
+_OPEN_ONLY_NOTE = (
+    "Only open invoices are listed (not Paid or Canceled), the plugin's "
+    'default. Pass status_id="*" for every status, or "c" for Paid and '
+    "Canceled only."
+)
 
 
 def _status_value(
@@ -110,6 +121,13 @@ def _status_value(
     return {"error": f"status_id must be one of {allowed}{extra}."}
 
 
+def _invoice_ref(invoice: Any) -> Optional[Dict[str, Any]]:
+    """A payment's invoice: the plugin sends ``{id, number}``, not a name."""
+    if not isinstance(invoice, dict) or invoice.get("id") is None:
+        return None
+    return {"id": invoice.get("id"), "number": invoice.get("number")}
+
+
 def _payment_to_dict(payment: Any) -> Dict[str, Any]:
     """Serialize one invoice payment; ``description`` is free text, wrapped."""
     if not isinstance(payment, dict):
@@ -119,7 +137,7 @@ def _payment_to_dict(payment: Any) -> Dict[str, Any]:
         "amount": payment.get("amount"),
         "payment_date": _safe_isoformat(payment.get("payment_date")),
         "description": wrap_insecure_content(payment.get("description") or ""),
-        "invoice": _named_ref(payment.get("invoice")) or None,
+        "invoice": _invoice_ref(payment.get("invoice")),
         "author": _named_ref(payment.get("author")) or None,
         "contact": _named_ref(payment.get("contact")) or None,
         "created_on": _safe_isoformat(payment.get("created_on")),
@@ -175,6 +193,7 @@ def _invoice_to_dict(invoice: Any, summary: bool = False) -> Dict[str, Any]:
         "assigned_to": _named_ref(invoice.get("assigned_to")) or None,
         "created_on": _safe_isoformat(invoice.get("created_on")),
         "updated_on": _safe_isoformat(invoice.get("updated_on")),
+        "custom_fields": custom_fields_out(invoice),
     }
     if summary:
         # The plugin's list view omits these; leaving them out is the honest
@@ -270,7 +289,7 @@ def _list_invoices_action(
         raw = envelope.get("invoices")
         raw = raw if isinstance(raw, list) else []
         invoices = [_invoice_to_dict(x, summary=True) for x in raw[:limit]]
-        return {
+        result: Dict[str, Any] = {
             "invoices": invoices,
             "pagination": _pagination_info(
                 limit=_payload_int(envelope.get("limit"), minimum=1) or limit,
@@ -279,6 +298,9 @@ def _list_invoices_action(
                 total=_payload_int(envelope.get("total_count"), minimum=0),
             ),
         }
+        if status_id is None:
+            result["note"] = _OPEN_ONLY_NOTE
+        return result
     except Exception as e:
         return _handle_redmine_error(
             e, "listing invoices", {"resource_type": "invoices"}
@@ -313,6 +335,7 @@ def _create_invoice_action(
     description: Optional[str] = None,
     due_date: Optional[str] = None,
     lines: Optional[List[Dict[str, Any]]] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     **_: Any,
 ) -> Dict[str, Any]:
     if project_id is None:
@@ -359,6 +382,11 @@ def _create_invoice_action(
         if isinstance(checked, dict):
             return checked
         body["lines_attributes"] = checked
+    if custom_fields is not None:
+        problem = custom_fields_problem(custom_fields)
+        if problem:
+            return {"error": problem}
+        body["custom_fields"] = custom_fields
     resolved = resolve_project(project_id, "contacts_invoices")
     if isinstance(resolved, dict):
         return resolved
@@ -420,24 +448,114 @@ def _update_invoice_action(
         if isinstance(status, dict):
             return status
         filtered["status_id"] = status
+    if "contact_id" in filtered and not _is_positive_int(filtered["contact_id"]):
+        return {"error": "contact_id must be a positive integer."}
+    if "custom_fields" in filtered:
+        problem = custom_fields_problem(filtered["custom_fields"])
+        if problem:
+            return {"error": problem}
     context = {"resource_type": "invoice", "resource_id": invoice_id}
     try:
+        before = _read_invoice(invoice_id)
+        if not before:
+            return {"error": f"Invoice {invoice_id} not found."}
         body = dict(filtered)
         if "discount" not in body:
             # The plugin's update does ``discount.to_f`` on the request, so an
             # omitted discount is written as 0. Resend the current one.
-            current = _read_invoice(invoice_id)
-            if not current:
-                return {"error": f"Invoice {invoice_id} not found."}
-            body["discount"] = current.get("discount") or 0.0
+            body["discount"] = before.get("discount") or 0.0
         plugin_request("put", f"/invoices/{invoice_id}.json", body={"invoice": body})
         after = _read_invoice(invoice_id)
-        return {
-            "updated_fields": list(filtered.keys()),
-            "invoice": _invoice_to_dict(after),
-        }
     except Exception as e:
         return _handle_redmine_error(e, f"updating invoice {invoice_id}", context)
+    applied: List[str] = []
+    not_applied: List[str] = []
+    unverified: List[str] = []
+    for key, wanted in filtered.items():
+        state = _invoice_field_state(before, after, key, wanted)
+        (unverified if state is None else applied if state else not_applied).append(key)
+    result: Dict[str, Any] = {
+        "updated_fields": applied,
+        "not_applied": not_applied,
+        "invoice": _invoice_to_dict(after),
+    }
+    if unverified:
+        result["unverified"] = unverified
+    return result
+
+
+_INVOICE_TEXT_FIELDS = ("number", "subject", "currency", "order_number")
+_INVOICE_REFS = {"status_id": "status", "contact_id": "contact"}
+
+
+def _same_amount(seen: Any, wanted: Any) -> bool:
+    try:
+        return float(seen) == float(wanted)
+    except (TypeError, ValueError):
+        return False
+
+
+def _invoice_field_state(
+    before: Dict[str, Any], after: Dict[str, Any], key: str, wanted: Any
+) -> Optional[bool]:
+    """Did the re-read show ``wanted`` for ``key``? ``None`` when it cannot say.
+
+    The plugin answers an update with an empty success even when it dropped a
+    field (a key its version does not have, such as ``subject`` before 4.4, or
+    one the user may not change), so ``updated_fields`` lists only what the
+    re-read confirms.
+    """
+    if key in _INVOICE_TEXT_FIELDS:
+        return str(after.get(key) or "") == str(wanted or "")
+    if key == "description":
+        return (after.get("description") or "") == (wanted or "")
+    if key in ("invoice_date", "due_date"):
+        return str(after.get(key) or "")[:10] == str(wanted or "")
+    if key == "discount":
+        return _same_amount(after.get("discount"), wanted)
+    if key in _INVOICE_REFS:
+        ref = after.get(_INVOICE_REFS[key])
+        if not isinstance(ref, dict):
+            return None if key == "contact_id" else False
+        return ref.get("id") == wanted
+    if key == "custom_fields":
+        return custom_fields_state(after, wanted)
+    if key == "lines_attributes":
+        return _lines_state(before, after, wanted)
+    return None
+
+
+def _lines_state(
+    before: Dict[str, Any], after: Dict[str, Any], lines: List[Dict[str, Any]]
+) -> Optional[bool]:
+    """Did the line changes land: removals gone, edits present, adds counted?"""
+    before_ids = {x.get("id") for x in before.get("lines") or [] if isinstance(x, dict)}
+    after_lines = {
+        x.get("id"): x for x in after.get("lines") or [] if isinstance(x, dict)
+    }
+    added = 0
+    for line in lines:
+        line_id = line.get("id")
+        if line_id is None:
+            added += 1
+            continue
+        if line.get("_destroy") in (True, 1, "1", "true"):
+            if line_id in after_lines:
+                return False
+            continue
+        if line_id not in after_lines:
+            return False
+        for field in ("quantity", "price", "tax"):
+            if field in line and not _same_amount(
+                after_lines[line_id].get(field), line[field]
+            ):
+                return False
+        if "description" in line and (
+            after_lines[line_id].get("description") or ""
+        ) != (line["description"] or ""):
+            return False
+    new_ids = set(after_lines) - before_ids
+    return len(new_ids) == added
 
 
 @offloaded
@@ -678,6 +796,7 @@ async def manage_invoice(
     description: Optional[str] = None,
     due_date: Optional[str] = None,
     lines: Optional[List[Dict[str, Any]]] = None,
+    custom_fields: Optional[List[Dict[str, Any]]] = None,
     fields: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """RedmineUP Invoices plugin tool. Combined CRUD-by-action.
@@ -708,10 +827,11 @@ async def manage_invoice(
             would silently file it in another project.
         contact_id: ``list``: only invoices for this contact. ``create``: the
             invoice's contact, as a positive integer contact id.
-        status_id: ``list``: **returns only OPEN invoices (not Paid or
-            Canceled) unless told otherwise.** Accepts a status name or id, or
-            ``"o"`` (open), ``"c"`` (paid and canceled), ``"*"`` (every
-            status). ``create``: a status name or id, default ``draft``.
+        status_id: ``list``: **without it, only OPEN invoices are listed (not
+            Paid or Canceled); pass ``"*"`` to see every invoice.** Accepts a
+            status name or id, or ``"o"`` (open), ``"c"`` (paid and canceled),
+            ``"*"`` (every status). ``create``: a status name or id, default
+            ``draft``.
         search: ``list`` only. Text to search for.
         limit: ``list`` only. Invoices per call, 1 to 100.
         offset: ``list`` only. Invoices to skip.
@@ -727,22 +847,31 @@ async def manage_invoice(
             ``position``. A line without ``id`` is ADDED (so sending the same
             lines twice duplicates them); ``{"id": N, ...}`` edits line N and
             ``{"id": N, "_destroy": true}`` removes it.
+        custom_fields: ``create`` only (``update`` takes it in ``fields``).
+            Invoice custom field values as ``[{"id": 7, "value": "x"}]``; a
+            multiple field takes a list as its value. Required invoice custom
+            fields must be set here or the create fails. The ids are those in
+            the ``custom_fields`` of any invoice ``get``.
         fields: ``update`` only. Allowed keys: ``number``, ``subject``,
             ``invoice_date``, ``due_date``, ``currency``, ``description``,
-            ``discount``, ``status_id``, ``contact_id``, ``order_number``.
-            ``project_id`` is refused. The plugin resets the discount to 0
-            when an update omits it, so this tool resends the current
-            discount unless ``fields`` sets one.
+            ``discount``, ``status_id``, ``contact_id``, ``order_number``,
+            ``custom_fields``. ``project_id`` is refused. The plugin resets
+            the discount to 0 when an update omits it, so this tool resends
+            the current discount unless ``fields`` sets one.
 
     Returns:
-        ``list`` ``{"invoices": [...], "pagination": {...}}`` (list items carry
-        no lines, payments, discount or description: use ``get`` for those);
-        ``get`` and
-        ``create`` one invoice dict; ``update`` ``{"updated_fields": [...],
-        "invoice": {...}}``; ``delete`` ``{"deleted": true, "invoice_id": N}``
-        only when the invoice is gone; ``{"error": ...}`` otherwise. Deleting
-        an invoice also removes its payments without callbacks, which can leave
-        a linked Finance operation orphaned.
+        ``list`` ``{"invoices": [...], "pagination": {...}}``, plus a ``note``
+        when the open-only default applied (list items carry no lines,
+        payments, discount or description: use ``get`` for those); ``get``
+        and ``create`` one invoice dict; ``update`` ``{"updated_fields":
+        [...], "not_applied": [...], "invoice": {...}}``, where
+        ``updated_fields`` holds only the keys the re-read confirms and
+        ``not_applied`` the ones the plugin dropped without an error (plus
+        ``unverified`` for a key the re-read cannot confirm); ``delete``
+        ``{"deleted": true, "invoice_id": N}`` only when the invoice is gone;
+        ``{"error": ...}`` otherwise. Deleting an invoice also removes its
+        payments without callbacks, which can leave a linked Finance operation
+        orphaned.
     """
     if not _is_invoices_enabled():
         return dict(_INVOICES_DISABLED_ERROR)
@@ -761,6 +890,7 @@ async def manage_invoice(
         description=description,
         due_date=due_date,
         lines=lines,
+        custom_fields=custom_fields,
         fields=fields,
     )
 

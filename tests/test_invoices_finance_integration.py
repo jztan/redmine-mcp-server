@@ -255,3 +255,145 @@ async def test_operation_create_with_an_unknown_category_is_a_validation_error(a
     )
     assert result["code"] == "VALIDATION_FAILED"
     assert (await op(action="list", account_id=account))["operations"] == []
+
+
+# --- follow-ups from live testing on another instance (#498) -----------------
+#
+# The custom field tests need an invoice and an operation custom field (any
+# string format, not required) and take their ids from the environment; the
+# approval test needs "operations approval" on in the Finance settings, and
+# the other operation tests need it off, so it runs in its own pass:
+#
+#   REDMINE_TEST_INVOICE_CF=<id> REDMINE_TEST_OPERATION_CF=<id> ...
+#   REDMINE_TEST_OPERATION_APPROVAL=true ... -k approval
+
+INVOICE_CF = os.environ.get("REDMINE_TEST_INVOICE_CF")
+OPERATION_CF = os.environ.get("REDMINE_TEST_OPERATION_CF")
+APPROVAL_ON = os.environ.get("REDMINE_TEST_OPERATION_APPROVAL", "") == "true"
+
+
+async def test_payment_carries_the_invoice_number(invoice):
+    paid = await pay(
+        action="create", invoice_id=invoice, amount=10, payment_date="2026-12-12"
+    )
+    try:
+        listed = await pay(action="list", invoice_id=invoice)
+        assert listed["payments"][0]["invoice"] == {"id": invoice, "number": "IT-498"}
+    finally:
+        await pay(action="delete", invoice_id=invoice, payment_id=paid["id"])
+
+
+async def test_invoice_list_says_paid_invoices_are_hidden_by_default():
+    listed = await inv(action="list", project_id=PROJECT, limit=1)
+    assert 'status_id="*"' in listed["note"]
+
+
+async def test_invoice_update_reports_only_what_was_stored(invoice):
+    out = await inv(
+        action="update",
+        invoice_id=invoice,
+        fields={"subject": "IT-498 subject", "status_id": "sent"},
+    )
+    assert sorted(out["updated_fields"]) == ["status_id", "subject"]
+    assert out["not_applied"] == []
+    out = await inv(
+        action="update",
+        invoice_id=invoice,
+        lines=[{"description": "second", "quantity": 1, "price": 5}],
+    )
+    assert out["updated_fields"] == ["lines_attributes"]
+    assert len(out["invoice"]["lines"]) == 2
+
+
+@pytest.mark.skipif(not INVOICE_CF, reason="REDMINE_TEST_INVOICE_CF is not set")
+async def test_invoice_custom_field_round_trip():
+    cf_id = int(INVOICE_CF)
+    created = await inv(
+        action="create",
+        project_id=PROJECT,
+        contact_id=CONTACT,
+        number="IT-498-CF",
+        invoice_date="2026-12-12",
+        custom_fields=[{"id": cf_id, "value": "first"}],
+    )
+    assert "error" not in created, created
+    try:
+        values = {cf["id"]: cf["value"] for cf in created["custom_fields"]}
+        assert values[cf_id] == "first"
+        out = await inv(
+            action="update",
+            invoice_id=created["id"],
+            fields={"custom_fields": [{"id": cf_id, "value": "second"}]},
+        )
+        assert out["updated_fields"] == ["custom_fields"], out
+        got = await inv(action="get", invoice_id=created["id"])
+        assert {cf["id"]: cf["value"] for cf in got["custom_fields"]}[cf_id] == (
+            "second"
+        )
+    finally:
+        await inv(action="delete", invoice_id=created["id"])
+
+
+@pytest.mark.skipif(not OPERATION_CF, reason="REDMINE_TEST_OPERATION_CF is not set")
+async def test_operation_custom_field_and_time_round_trip(account):
+    cf_id = int(OPERATION_CF)
+    created = await op(
+        action="create",
+        project_id=PROJECT,
+        account_id=account,
+        category_id=CATEGORY,
+        amount=25,
+        operation_date="2026-12-12 14:30",
+        custom_fields=[{"id": cf_id, "value": "first"}],
+    )
+    assert "error" not in created, created
+    try:
+        assert created["operation_date"].startswith("2026-12-12T")
+        values = {cf["id"]: cf["value"] for cf in created["custom_fields"]}
+        assert values[cf_id] == "first"
+        out = await op(
+            action="update",
+            operation_id=created["id"],
+            fields={
+                "custom_fields": [{"id": cf_id, "value": "second"}],
+                "operation_date": "2026-12-13 09:15",
+            },
+        )
+        assert "custom_fields" in out["applied"], out
+        assert "operation_date" in out["applied"] + out.get("unverified", [])
+    finally:
+        await op(action="delete", operation_id=created["id"])
+
+
+@pytest.mark.skipif(
+    not APPROVAL_ON, reason="REDMINE_TEST_OPERATION_APPROVAL is not true"
+)
+async def test_operation_approval_filter_and_approve(account):
+    created = await op(
+        action="create",
+        project_id=PROJECT,
+        account_id=account,
+        category_id=CATEGORY,
+        amount=25,
+        operation_date="2026-12-12",
+    )
+    assert created["is_approved"] is False, created
+    oid = created["id"]
+    try:
+
+        async def ids(**kw):
+            listed = await op(action="list", account_id=account, **kw)
+            return [o["id"] for o in listed["operations"]]
+
+        assert await ids() == []
+        assert await ids(approved=False) == [oid]
+        assert await ids(approved="any") == [oid]
+        assert await ids(approved=True) == []
+        out = await op(action="update", operation_id=oid, fields={"is_approved": True})
+        assert out["applied"] == ["is_approved"], out
+        assert await ids() == [oid]
+        assert await ids(approved=False) == []
+    finally:
+        # An approved operation cannot be deleted; unapprove it first.
+        await op(action="update", operation_id=oid, fields={"is_approved": False})
+        await op(action="delete", operation_id=oid)
