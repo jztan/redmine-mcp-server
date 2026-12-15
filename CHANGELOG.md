@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reset to 0, and an unknown project is refused instead of filing the invoice
   in the first invoice project. In OAuth mode each flag advertises its own
   permissions. They need Invoices 4.4.2 (with CRM 4.5.0) and Finance 2.2.0
-  (with CRM 4.4.8) and cannot share a Redmine with `additionals`
-  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498)).
+  (with CRM 4.4.8). `additionals` and `additional_tags`, if installed, need
+  4.6.0 or later, which needs Redmine 7.0 or later
+  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498),
+  [#506](https://github.com/jztan/redmine-mcp-server/issues/506)).
   Invoices and operations read and write custom fields, so an instance with a
   required invoice custom field can create invoices. `manage_finance_operation`
   lists unapproved operations with `approved=false` or `"any"`, approves them
@@ -33,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - @sandrrero, requested Invoices and Finance support and tested it on their
   own instance
   ([#498](https://github.com/jztan/redmine-mcp-server/issues/498)).
+- @alexandermeindl, reported that `additionals` 4.6.0 and later work with
+  Invoices and Finance
+  ([#506](https://github.com/jztan/redmine-mcp-server/issues/506)).
 
 ## [2.26.0] - 2026-12-12
 ### Added
