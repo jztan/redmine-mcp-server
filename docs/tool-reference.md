@@ -738,7 +738,7 @@ List versions (roadmap milestones) for a Redmine project. Useful for discovering
 - `project_id` (integer or string, required): The project ID (numeric) or identifier (string)
 - `status_filter` (string, optional): Filter by version status. Allowed values: `open`, `locked`, `closed`. Default: all versions
 
-**Returns:** List of version dictionaries
+**Returns:** List of version dictionaries. Each carries `custom_fields`, the version's custom field values the caller may see (`[]` when there are none)
 
 **Example:**
 ```json
@@ -753,7 +753,8 @@ List versions (roadmap milestones) for a Redmine project. Useful for discovering
     "wiki_page_title": "",
     "project": {"id": 1, "name": "My Project"},
     "created_on": "2026-01-01T10:00:00",
-    "updated_on": "2026-02-01T14:30:00"
+    "updated_on": "2026-02-01T14:30:00",
+    "custom_fields": [{"id": 7, "name": "Release type", "value": "Major"}]
   }
 ]
 ```
@@ -782,9 +783,10 @@ Create, update, or delete a Redmine version (roadmap milestone).
 - `due_date` (string, optional): Due date in `YYYY-MM-DD` format
 - `sharing` (string, optional): Sharing scope. Allowed values: `none`, `descendants`, `hierarchy`, `tree`, `system`. Defaults to `none` on create
 - `wiki_page_title` (string, optional): Associated wiki page title
+- `custom_fields` (array, optional): Version custom field values, as a non-empty `[{"id": N, "value": ...}]` (a multiple field takes a list as its value). Anything else is refused with an error before the call reaches Redmine. Only custom fields of type "Versions" apply
 
 **Returns:**
-- `create`/`update`: full version dictionary (same shape as `list_redmine_versions` entries)
+- `create`/`update`: full version dictionary (same shape as `list_redmine_versions` entries). When `custom_fields` was sent and Redmine ignored some of it without an error (an unknown id, a field that is not a version field, or one the caller may not edit), the dictionary also carries `custom_fields_not_applied`, the list of those ids. The key is omitted when every value was stored
 - `delete`: `{"success": true, "version_id": ..., "message": "Version deleted successfully."}`
 - Error: `{"error": "..."}`
 

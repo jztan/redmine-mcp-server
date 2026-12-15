@@ -366,3 +366,199 @@ class TestManageRedmineVersionDelete:
         result = await manage_redmine_version(action="delete", version_id=1)
 
         assert "error" in result
+
+
+class TestManageRedmineVersionCustomFields:
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_create_passes_custom_fields(self, mock_cleanup, mock_redmine):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_version = create_mock_version(version_id=5, name="v2.0")
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Major"}
+        ]
+        mock_redmine.version.create.return_value = mock_version
+
+        result = await manage_redmine_version(
+            action="create",
+            project_id=1,
+            name="v2.0",
+            custom_fields=[{"id": 7, "value": "Major"}],
+        )
+
+        kwargs = mock_redmine.version.create.call_args.kwargs
+        assert kwargs["custom_fields"] == [{"id": 7, "value": "Major"}]
+        assert result["custom_fields"] == [
+            {"id": 7, "name": "Release type", "value": "Major"}
+        ]
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_create_without_custom_fields_omits_key(
+        self, mock_cleanup, mock_redmine
+    ):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_redmine.version.create.return_value = create_mock_version()
+
+        await manage_redmine_version(action="create", project_id=1, name="v1")
+
+        assert "custom_fields" not in mock_redmine.version.create.call_args.kwargs
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_update_custom_fields_only(self, mock_cleanup, mock_redmine):
+        """custom_fields alone is a valid update."""
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_version = create_mock_version(version_id=1)
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Minor"}
+        ]
+        mock_redmine.version.get.return_value = mock_version
+
+        result = await manage_redmine_version(
+            action="update",
+            version_id=1,
+            custom_fields=[{"id": 7, "value": "Minor"}],
+        )
+
+        mock_redmine.version.update.assert_called_once_with(
+            1, custom_fields=[{"id": 7, "value": "Minor"}]
+        )
+        assert result["custom_fields"][0]["value"] == "Minor"
+
+
+class TestManageRedmineVersionCustomFieldsValidation:
+    """Malformed custom_fields must be refused before reaching Redmine."""
+
+    BAD_VALUES = [
+        "Major",
+        [],
+        [{"id": 7}],
+        [{"value": "Major"}],
+        [{"id": "seven", "value": "Major"}],
+        [{"id": 0, "value": "Major"}],
+        [{"id": 7, "value": "Major", "name": "Release type"}],
+        {"id": 7, "value": "Major"},
+    ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", BAD_VALUES)
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_create_rejects_malformed(self, mock_cleanup, mock_redmine, bad):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        result = await manage_redmine_version(
+            action="create", project_id=1, name="v1", custom_fields=bad
+        )
+
+        assert "error" in result
+        assert "custom_fields" in result["error"]
+        mock_redmine.version.create.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", BAD_VALUES)
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_update_rejects_malformed(self, mock_cleanup, mock_redmine, bad):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        result = await manage_redmine_version(
+            action="update", version_id=1, custom_fields=bad
+        )
+
+        assert "error" in result
+        assert "custom_fields" in result["error"]
+        mock_redmine.version.update.assert_not_called()
+
+
+class TestManageRedmineVersionCustomFieldsNotApplied:
+    """Values Redmine silently drops must be reported."""
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_create_reports_unknown_id(self, mock_cleanup, mock_redmine):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_version = create_mock_version(version_id=5)
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Major"}
+        ]
+        mock_redmine.version.create.return_value = mock_version
+
+        result = await manage_redmine_version(
+            action="create",
+            project_id=1,
+            name="v2.0",
+            custom_fields=[{"id": 7, "value": "Major"}, {"id": 99, "value": "x"}],
+        )
+
+        assert result["custom_fields_not_applied"] == [99]
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_update_reports_unchanged_value(self, mock_cleanup, mock_redmine):
+        """A field the caller may not edit keeps its old value."""
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_version = create_mock_version(version_id=1)
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Minor"},
+            {"id": 8, "name": "Platforms", "value": ["iOS", "Android"]},
+        ]
+        mock_redmine.version.get.return_value = mock_version
+
+        result = await manage_redmine_version(
+            action="update",
+            version_id=1,
+            custom_fields=[
+                {"id": 7, "value": "Major"},
+                {"id": 8, "value": ["Android", "iOS"]},
+            ],
+        )
+
+        assert result["custom_fields_not_applied"] == [7]
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_key_omitted_when_all_applied(self, mock_cleanup, mock_redmine):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_version = create_mock_version(version_id=1)
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Major"},
+            {"id": 9, "name": "Effort", "value": "1.5"},
+        ]
+        mock_redmine.version.get.return_value = mock_version
+
+        result = await manage_redmine_version(
+            action="update",
+            version_id=1,
+            custom_fields=[{"id": 7, "value": "Major"}, {"id": 9, "value": 1.5}],
+        )
+
+        assert "custom_fields_not_applied" not in result
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_key_omitted_without_custom_fields(self, mock_cleanup, mock_redmine):
+        from redmine_mcp_server.tools.projects import manage_redmine_version
+
+        mock_redmine.version.get.return_value = create_mock_version(version_id=1)
+
+        result = await manage_redmine_version(
+            action="update", version_id=1, status="closed"
+        )
+
+        assert "custom_fields_not_applied" not in result

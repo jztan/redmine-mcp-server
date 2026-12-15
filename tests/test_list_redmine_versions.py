@@ -201,6 +201,7 @@ class TestListRedmineVersions:
             "project",
             "created_on",
             "updated_on",
+            "custom_fields",
         }
         assert set(version.keys()) == expected_keys
 
@@ -319,3 +320,60 @@ class TestListRedmineVersions:
 
         assert isinstance(result, dict)
         assert "error" in result
+
+
+# ── Version custom fields ───────────────────────────────────────────
+
+
+class TestVersionCustomFields:
+    """Version custom field values must reach the caller."""
+
+    def test_custom_fields_serialized(self):
+        mock_version = create_mock_version()
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Major"},
+            {"id": 8, "name": "Platforms", "value": ["iOS", "Android"]},
+        ]
+
+        result = _version_to_dict(mock_version)
+
+        assert result["custom_fields"] == [
+            {"id": 7, "name": "Release type", "value": "Major"},
+            {"id": 8, "name": "Platforms", "value": ["iOS", "Android"]},
+        ]
+
+    def test_custom_fields_from_resource_objects(self):
+        mock_version = create_mock_version()
+        cf = Mock()
+        cf.id = 7
+        cf.name = "Release type"
+        cf.value = "Minor"
+        mock_version.custom_fields = [cf]
+
+        result = _version_to_dict(mock_version)
+
+        assert result["custom_fields"] == [
+            {"id": 7, "name": "Release type", "value": "Minor"}
+        ]
+
+    def test_no_custom_fields_gives_empty_list(self):
+        mock_version = create_mock_version()
+        mock_version.custom_fields = None
+
+        assert _version_to_dict(mock_version)["custom_fields"] == []
+
+    @pytest.mark.asyncio
+    @patch("redmine_mcp_server._client.redmine")
+    @patch("redmine_mcp_server._cleanup._ensure_cleanup_started")
+    async def test_list_returns_custom_fields(self, mock_cleanup, mock_redmine):
+        mock_version = create_mock_version()
+        mock_version.custom_fields = [
+            {"id": 7, "name": "Release type", "value": "Major"}
+        ]
+        mock_redmine.version.filter.return_value = [mock_version]
+
+        result = await list_redmine_versions(project_id=1)
+
+        assert result[0]["custom_fields"] == [
+            {"id": 7, "name": "Release type", "value": "Major"}
+        ]
