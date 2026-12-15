@@ -563,6 +563,7 @@ def test_payment_create_posts_nested_and_reports_new_invoice_state():
     assert out["id"] == 11
     assert out["invoice"] == {
         "id": 1,
+        "number": "INV-1",
         "status": {"id": 3, "name": "Paid"},
         "balance_paid": "90.0",
     }
@@ -586,6 +587,7 @@ def test_payment_delete_goes_through_the_nested_route_and_confirms():
         "payment_id": 9,
         "invoice": {
             "id": 1,
+            "number": "INV-1",
             "status": {"id": 2, "name": "Sent"},
             "balance_paid": "0.0",
         },
