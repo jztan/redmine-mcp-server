@@ -168,6 +168,7 @@ async def test_payment_flips_status_and_delete_restores_sent(invoice):
         action="create", invoice_id=invoice, amount=100, payment_date="2026-12-12"
     )
     assert paid["invoice"]["status"]["name"] == "Paid"
+    assert paid["invoice"]["number"] == "IT-498"
     deleted = await pay(action="delete", invoice_id=invoice, payment_id=paid["id"])
     assert deleted["deleted"] is True
     assert deleted["invoice"]["status"]["name"] == "Sent"
@@ -360,7 +361,7 @@ async def test_operation_custom_field_and_time_round_trip(account):
             },
         )
         assert "custom_fields" in out["applied"], out
-        assert "operation_date" in out["applied"] + out.get("unverified", [])
+        assert "operation_date" in out["applied"], out
     finally:
         await op(action="delete", operation_id=created["id"])
 

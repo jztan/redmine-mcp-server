@@ -10,7 +10,7 @@ every write re-reads the record and reports what it found.
 """
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import Field
@@ -368,9 +368,10 @@ def _operation_date_state(seen_raw: Any, wanted: str) -> Optional[bool]:
     """Compare a re-read ``operation_date`` with the value sent.
 
     The plugin parses the value in the user's time zone and the API renders
-    UTC, so the stored moment can differ from what was sent by up to a time
-    zone offset. An exact match is applied; a gap a time zone could explain is
-    ``None`` (unverified); anything else is not applied.
+    it in that same zone with its offset (UTC when the user has none set), so
+    the wall clock as rendered is what was sent. An exact match is applied; a
+    gap a time zone could explain is ``None`` (unverified); anything else is
+    not applied.
     """
     text = str(seen_raw or "")
     if len(wanted) == 10:
@@ -387,8 +388,7 @@ def _operation_date_state(seen_raw: Any, wanted: str) -> Optional[bool]:
         asked = datetime.fromisoformat(wanted)
     except ValueError:
         return False
-    if seen.tzinfo is not None:
-        seen = seen.astimezone(timezone.utc).replace(tzinfo=None)
+    seen = seen.replace(tzinfo=None)
     gap = abs((seen - asked).total_seconds())
     if gap == 0:
         return True
@@ -831,7 +831,7 @@ async def manage_finance_operation(
         amount: ``create``: required, a number greater than 0.
         operation_date: ``create``: required, ``YYYY-MM-DD`` or
             ``YYYY-MM-DD HH:MM``, in the Redmine user's time zone; it reads
-            back in UTC.
+            back in that zone, with its offset.
         income: ``create``: false books an expense; omitted means income.
         description: ``create`` only. Free text.
         operation_type: ``list`` only. ``"income"`` or ``"expense"``.
@@ -848,9 +848,9 @@ async def manage_finance_operation(
             ``description``, ``category_id``, ``income``, ``contact_id``,
             ``is_approved``, ``custom_fields``. An operation cannot be moved
             to another account. Any other key is
-            dropped without an error. ``operation_date`` is shown in UTC, so
-            it can read back a day off in a non-UTC time zone; that key is
-            then listed under ``unverified``.
+            dropped without an error. If ``operation_date`` reads back at a
+            different time that a time zone could explain, that key is listed
+            under ``unverified``.
 
     Returns:
         ``list`` ``{"operations": [...], "pagination": {...}}`` (plus a

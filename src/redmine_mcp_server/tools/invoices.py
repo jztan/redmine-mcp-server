@@ -592,6 +592,7 @@ def _invoice_state(invoice: Dict[str, Any]) -> Dict[str, Any]:
     """The part of an invoice a payment changes: its status and amount paid."""
     return {
         "id": invoice.get("id"),
+        "number": invoice.get("number"),
         "status": _named_ref(invoice.get("status")) or None,
         "balance_paid": invoice.get("balance"),
     }

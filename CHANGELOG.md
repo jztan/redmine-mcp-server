@@ -26,15 +26,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Invoices and operations read and write custom fields, so an instance with a
   required invoice custom field can create invoices. `manage_finance_operation`
   lists unapproved operations with `approved=false` or `"any"`, approves them
-  through `is_approved`, and takes a time in `operation_date`. A payment's
-  invoice keeps its number, an invoice update lists in `updated_fields` only
-  what the re-read confirms, and an invoice list says when Paid and Canceled
-  invoices were left out.
+  through `is_approved`, and takes a time in `operation_date`, which an update
+  confirms in the user's own time zone. A payment's invoice keeps its number,
+  also after a payment is added or deleted, an invoice update lists in
+  `updated_fields` only what the re-read confirms, and an invoice list says
+  when Paid and Canceled invoices were left out
+  ([#508](https://github.com/jztan/redmine-mcp-server/issues/508)).
 
 ### Contributors
 - @sandrrero, requested Invoices and Finance support and tested it on their
   own instance
-  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498)).
+  ([#498](https://github.com/jztan/redmine-mcp-server/issues/498),
+  [#508](https://github.com/jztan/redmine-mcp-server/issues/508)).
 - @alexandermeindl, reported that `additionals` 4.6.0 and later work with
   Invoices and Finance
   ([#506](https://github.com/jztan/redmine-mcp-server/issues/506)).

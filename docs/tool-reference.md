@@ -3792,7 +3792,7 @@ List, get, create, update, or delete income and expense operations.
 - **Redmine's REST API cannot list operation categories.** `create` needs a `category_id` you already know: read it from an existing operation's `category.id`, or from Redmine's Finance settings. An unknown category is a validation error, not a silent success.
 - **Approval.** When "operations approval" is on in the Finance settings, a new operation starts unapproved and the plugin lists only approved ones. Pass `approved=false` (or `"any"`) to see the others, and approve one with `update` and `fields={"is_approved": true}` (needs `approve_operations`). An approved operation can no longer be deleted. With approval off, every operation is approved and the plugin ignores the filter; the tool then filters the rows itself and says so in `note`.
 - An operation linked to an invoice payment accepts only an approval change; `update` reports the other keys under `not_applied`.
-- `operation_date` is a date and time, parsed in the user's time zone and returned in UTC, so an update can read back shifted by that offset (a day off for a bare date); `update` lists such a key under `unverified` instead of `not_applied`.
+- `operation_date` is a date and time, parsed in the user's time zone and returned in that zone with its offset (UTC when the user has no time zone set). `update` compares the returned wall-clock time with the value sent; if it reads back shifted by an amount a time zone could explain, `update` lists the key under `unverified` instead of `not_applied`.
 - Writes can send a notification mail when the Finance event `finance_account_updated` is enabled in Redmine's settings.
 
 ## Meta

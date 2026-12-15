@@ -605,6 +605,10 @@ def test_operation_update_custom_fields_checked_against_the_re_read():
     [
         ("2026-12-15T14:30:00+00:00", "applied"),
         ("2026-12-15T06:30:00Z", "unverified"),  # sent from UTC+8
+        # Rendered in the user's own zone (#498): the wall clock matches.
+        ("2026-12-15T14:30:00+01:00", "applied"),
+        ("2026-12-15T14:30:00-05:00", "applied"),
+        ("2026-12-15T15:30:00+01:00", "unverified"),
         ("2026-12-01T14:30:00+00:00", "not_applied"),
     ],
 )
