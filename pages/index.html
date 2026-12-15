@@ -69,7 +69,7 @@
       "name": "Can the agent write to my Redmine, or only read it?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "It writes. Creating and updating issues, adding notes, logging time, editing wiki pages, and managing members, versions, categories, and relations are all tool calls. If you would rather it did not, set REDMINE_MCP_READ_ONLY=true and every write branch is blocked while reads keep working. Deleting an issue is refused unless confirm_delete=true is passed, and the refusal carries a cascade-impact preview; an issue with subtasks needs a second flag. In read-only mode deletion is blocked outright."
+        "text": "It writes. Creating and updating issues, adding notes, logging time, editing wiki pages, and managing members, versions, categories, and relations are all tool calls. If you would rather it did not, set REDMINE_MCP_READ_ONLY=true and every write branch is blocked while reads keep working. Deleting an issue is refused unless confirm_delete=true is passed, and the refusal carries a cascade-impact preview; an issue with subtasks needs a second flag. In read-only mode deletion is blocked outright. To allow creates and updates but no deletes, set REDMINE_MCP_DISABLE_DELETE=true."
       }
     },
     {
@@ -85,7 +85,7 @@
       "name": "Which AI clients does it work with?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Any client that speaks MCP. Claude Code, Claude Desktop, VS Code with Copilot, Cursor, Codex CLI, and Kiro have step-by-step guides in the README, and other clients use the generic HTTP configuration. The server exposes streamable HTTP at /mcp. Clients that only speak stdio connect through a bridge, which the setup guides cover."
+        "text": "Any client that speaks MCP. Claude Code, Claude Desktop, VS Code with Copilot, Cursor, Codex CLI, and Kiro have step-by-step guides in the README, and other clients use the generic HTTP configuration. The server exposes streamable HTTP at /mcp. A client that only speaks stdio can start the server itself with REDMINE_MCP_TRANSPORT=stdio (API-key mode), or connect through a bridge, which the setup guides cover."
       }
     },
     {
@@ -93,7 +93,7 @@
       "name": "How does it handle a whole team rather than one user?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Several ways. A single shared API key is the simple default. OAuth2 gives every user their own token, so the agent acts as that person with that person's permissions, and each tool call is checked against the scopes their token actually carries. OAuthProxy covers hosted deployments where clients register themselves. On Easy Redmine or Redmine older than 6.1, where OAuth is unavailable, api-key-login mode has each user paste their own API key into a login page once, and legacy-per-user mode takes an X-Redmine-API-Key header per request. Both give the same per-user identity."
+        "text": "Several ways. A single shared API key is the simple default. OAuth2 gives every user their own token, so the agent acts as that person with that person's permissions, and each tool call is checked against the scopes their token actually carries. OAuthProxy covers hosted deployments where clients register themselves. On Easy Redmine or Redmine older than 6.1, where OAuth is unavailable, api-key-login mode has each user paste their own API key into a login page once, and legacy-per-user mode takes an X-Redmine-API-Key header per request. Both give the same per-user identity. Behind an authenticating reverse proxy, trusted-header mode acts as the user the proxy names in a request header."
       }
     },
     {
@@ -101,7 +101,7 @@
       "name": "Do I need to install Redmine plugins?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. All 53 core tools work against a stock Redmine with no plugins at all. Twenty more are plugin-gated (73 in total) and need both the plugin installed and a matching environment variable: checklists, products and orders, the RedmineUP CRM (contacts, deals, notes, tags, saved queries, deal categories, and product lines), DMSF documents, Helpdesk email replies and ticket contacts, and RedmineUP invoices and finance. Plugin tools are not even listed to the agent until their flag is set. RedmineUP Agile and AlphaNodes Additional Tags add fields to tools you already have rather than new tools, turned on with REDMINE_AGILE_ENABLED and REDMINE_TAGS_ENABLED."
+        "text": "No. All 53 core tools work against a stock Redmine with no plugins at all. Twenty more are plugin-gated (73 in total) and need both the plugin installed and a matching environment variable: checklists, products and orders, the RedmineUP CRM (contacts, deals, notes, tags, saved queries, deal categories, and product lines), DMSF documents, Helpdesk tickets and email replies, and RedmineUP invoices and finance. Plugin tools are not even listed to the agent until their flag is set. RedmineUP Agile and AlphaNodes Additional Tags add fields to tools you already have rather than new tools, turned on with REDMINE_AGILE_ENABLED and REDMINE_TAGS_ENABLED."
       }
     },
     {
@@ -1077,7 +1077,7 @@
       <div class="cap-card">
         <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
         <p class="cap-head">Speaks the <b>plugin ecosystem</b></p>
-        <p class="cap-desc">RedmineUP Agile (including sprint, position, and story-point writes), the full CRM PRO REST API (contacts, deals, notes, tags, saved queries, deal categories, and product lines), products, and checklists, plus DMSF documents and AlphaNodes issue tags, as first-class tools.</p>
+        <p class="cap-desc">RedmineUP Agile (including sprint, position, and story-point writes), the full CRM PRO REST API (contacts, deals, notes, tags, saved queries, deal categories, and product lines), Helpdesk tickets and email replies, products and orders, invoices and finance, and checklists, plus DMSF documents and AlphaNodes issue tags, as first-class tools.</p>
       </div>
 
       <div class="cap-card">
@@ -1089,7 +1089,7 @@
       <div class="cap-card">
         <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <p class="cap-head">Multi-tenant <b>per-user auth</b></p>
-        <p class="cap-desc">OAuth2, OAuthProxy, or per-user API keys on older Redmine: the agent acts as each user, not one shared key.</p>
+        <p class="cap-desc">OAuth2, OAuthProxy, per-user API keys on older Redmine, or the user named by your authenticating proxy: the agent acts as each user, not one shared key.</p>
       </div>
 
       <div class="cap-card">
@@ -1127,7 +1127,7 @@
           <tr>
             <th>Guardrails</th>
             <td data-col="A generic HTTP tool">Whatever the credential can do, the model can do, with no way to scope it down or preview the damage.</td>
-            <td class="ours" data-col="redmine-mcp-server">Read-only mode, per-tool OAuth scope enforcement, and a required confirmation flag, with a cascade-impact preview on refusal, before an issue is deleted.</td>
+            <td class="ours" data-col="redmine-mcp-server">Read-only and no-delete modes, per-tool OAuth scope enforcement, and a required confirmation flag, with a cascade-impact preview on refusal, before an issue is deleted.</td>
           </tr>
           <tr>
             <th>Untrusted text</th>
@@ -1171,11 +1171,11 @@
       </div>
       <div class="trust-item">
         <p class="trust-head">Destructive actions ask first</p>
-        <p class="trust-desc"><code>delete_redmine_issue</code> refuses without an explicit confirmation flag and returns a cascade-impact preview with the refusal; subtasks need a second flag.</p>
+        <p class="trust-desc"><code>delete_redmine_issue</code> refuses without an explicit confirmation flag and returns a cascade-impact preview with the refusal; subtasks need a second flag. <code>REDMINE_MCP_DISABLE_DELETE=true</code> refuses every delete while creates and updates keep working.</p>
       </div>
       <div class="trust-item">
         <p class="trust-head">Hardened network edges</p>
-        <p class="trust-desc">URL-based uploads are SSRF-checked, attachment downloads are size-capped and served through expiring UUID URLs, and TLS settings (custom CA, mTLS) are honored on every call site.</p>
+        <p class="trust-desc">URL-based uploads are SSRF-checked and can be limited to a host allowlist or turned off, attachment downloads are size-capped and served through expiring UUID URLs, and TLS settings (custom CA, mTLS) are honored on every call site.</p>
       </div>
     </div>
   </div>
@@ -1259,7 +1259,7 @@ redmine-mcp-server</pre>
       <summary>Can the agent write to my Redmine, or only read it?</summary>
       <div class="qa-body">
         <p>It writes. Creating and updating issues, adding notes, logging time, editing wiki pages, and managing members, versions, categories, and relations are all tool calls.</p>
-        <p>If you would rather it did not, set <code>REDMINE_MCP_READ_ONLY=true</code> and every write branch is blocked while reads keep working. Deleting an issue is refused unless <code>confirm_delete=true</code> is passed, and the refusal carries a cascade-impact preview; an issue with subtasks needs a second flag. In read-only mode deletion is blocked outright.</p>
+        <p>If you would rather it did not, set <code>REDMINE_MCP_READ_ONLY=true</code> and every write branch is blocked while reads keep working. Deleting an issue is refused unless <code>confirm_delete=true</code> is passed, and the refusal carries a cascade-impact preview; an issue with subtasks needs a second flag. In read-only mode deletion is blocked outright. To allow creates and updates but no deletes, set <code>REDMINE_MCP_DISABLE_DELETE=true</code>.</p>
       </div>
     </details>
 
@@ -1275,7 +1275,7 @@ redmine-mcp-server</pre>
       <summary>Which AI clients does it work with?</summary>
       <div class="qa-body">
         <p>Any client that speaks MCP. Claude Code, Claude Desktop, VS Code with Copilot, Cursor, Codex CLI, and Kiro have step-by-step guides in the README, and other clients use the generic HTTP configuration.</p>
-        <p>The server exposes streamable HTTP at <code>/mcp</code>. Clients that only speak stdio connect through a bridge, which the setup guides cover.</p>
+        <p>The server exposes streamable HTTP at <code>/mcp</code>. A client that only speaks stdio can start the server itself with <code>REDMINE_MCP_TRANSPORT=stdio</code> (API-key mode), or connect through a bridge, which the setup guides cover.</p>
       </div>
     </details>
 
@@ -1283,7 +1283,7 @@ redmine-mcp-server</pre>
       <summary>How does it handle a whole team rather than one user?</summary>
       <div class="qa-body">
         <p>Several ways. A single shared API key is the simple default. OAuth2 gives every user their own token, so the agent acts as that person with that person's permissions, and each tool call is checked against the scopes their token actually carries. OAuthProxy covers hosted deployments where clients register themselves.</p>
-        <p>On Easy Redmine or Redmine older than 6.1, where OAuth is unavailable, api-key-login mode has each user paste their own API key into a login page once, and legacy-per-user mode takes an <code>X-Redmine-API-Key</code> header per request. Both give the same per-user identity.</p>
+        <p>On Easy Redmine or Redmine older than 6.1, where OAuth is unavailable, api-key-login mode has each user paste their own API key into a login page once, and legacy-per-user mode takes an <code>X-Redmine-API-Key</code> header per request. Both give the same per-user identity. Behind an authenticating reverse proxy, trusted-header mode acts as the user the proxy names in a request header.</p>
       </div>
     </details>
 
@@ -1291,7 +1291,7 @@ redmine-mcp-server</pre>
       <summary>Do I need to install Redmine plugins?</summary>
       <div class="qa-body">
         <p>No. All 53 core tools work against a stock Redmine with no plugins at all.</p>
-        <p>Twenty more are plugin-gated (73 in total) and need both the plugin installed and a matching environment variable: checklists, products and orders, the RedmineUP CRM (contacts, deals, notes, tags, saved queries, deal categories, and product lines), DMSF documents, Helpdesk email replies and ticket contacts, and RedmineUP invoices and finance. Plugin tools are not even listed to the agent until their flag is set. RedmineUP Agile and AlphaNodes Additional Tags add fields to tools you already have rather than new tools, turned on with <code>REDMINE_AGILE_ENABLED</code> and <code>REDMINE_TAGS_ENABLED</code>.</p>
+        <p>Twenty more are plugin-gated (73 in total) and need both the plugin installed and a matching environment variable: checklists, products and orders, the RedmineUP CRM (contacts, deals, notes, tags, saved queries, deal categories, and product lines), DMSF documents, Helpdesk tickets and email replies, and RedmineUP invoices and finance. Plugin tools are not even listed to the agent until their flag is set. RedmineUP Agile and AlphaNodes Additional Tags add fields to tools you already have rather than new tools, turned on with <code>REDMINE_AGILE_ENABLED</code> and <code>REDMINE_TAGS_ENABLED</code>.</p>
       </div>
     </details>
 
@@ -1315,7 +1315,7 @@ redmine-mcp-server</pre>
     <code>get_gantt_chart</code>, <code>upload_file</code>, <code>get_redmine_attachment</code>,
     and more, covering issues, projects, wikis, time tracking, versions, Gantt data, files, and CRM.
     Tested against Redmine 6.1 and 7.0, with multi-tenant per-user auth
-    (OAuth2, OAuthProxy, or per-user API keys) and a read-only safety mode.
+    (OAuth2, OAuthProxy, per-user API keys, or a trusted proxy header) and read-only and no-delete safety modes.
   </p>
   <div class="links">
     <a class="link-btn" href="https://github.com/jztan/redmine-mcp-server" data-outbound="footer_github">GitHub</a>
