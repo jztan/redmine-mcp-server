@@ -783,10 +783,10 @@ Create, update, or delete a Redmine version (roadmap milestone).
 - `due_date` (string, optional): Due date in `YYYY-MM-DD` format
 - `sharing` (string, optional): Sharing scope. Allowed values: `none`, `descendants`, `hierarchy`, `tree`, `system`. Defaults to `none` on create
 - `wiki_page_title` (string, optional): Associated wiki page title
-- `custom_fields` (array, optional): Version custom field values, as `[{"id": N, "value": ...}]`. Only custom fields of type "Versions" apply
+- `custom_fields` (array, optional): Version custom field values, as a non-empty `[{"id": N, "value": ...}]` (a multiple field takes a list as its value). Anything else is refused with an error before the call reaches Redmine. Only custom fields of type "Versions" apply
 
 **Returns:**
-- `create`/`update`: full version dictionary (same shape as `list_redmine_versions` entries)
+- `create`/`update`: full version dictionary (same shape as `list_redmine_versions` entries). When `custom_fields` was sent and Redmine ignored some of it without an error (an unknown id, a field that is not a version field, or one the caller may not edit), the dictionary also carries `custom_fields_not_applied`, the list of those ids. The key is omitted when every value was stored
 - `delete`: `{"success": true, "version_id": ..., "message": "Version deleted successfully."}`
 - Error: `{"error": "..."}`
 

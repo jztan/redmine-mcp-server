@@ -26,6 +26,7 @@ from .._serialization import (
     _safe_isoformat,
     wrap_insecure_content,
 )
+from ._plugin_custom_fields import custom_fields_not_applied, custom_fields_problem
 from .._validation import (
     _is_positive_int,
     _is_valid_project_id,
@@ -733,6 +734,24 @@ async def list_redmine_versions(
 _VALID_VERSION_STATUSES = {"open", "locked", "closed"}
 
 
+def _version_write_result(
+    version: Any, custom_fields: Optional[List[Dict[str, Any]]]
+) -> Dict[str, Any]:
+    """The written version, with ``custom_fields_not_applied`` when needed.
+
+    Redmine ignores an unknown custom field id, one that does not apply to
+    versions and one the caller may not edit, and still answers success, so
+    the values sent are compared with the version it returns. The key is
+    omitted when every value landed.
+    """
+    result = _version_to_dict(version)
+    if custom_fields is not None:
+        not_applied = custom_fields_not_applied(version, custom_fields)
+        if not_applied:
+            result["custom_fields_not_applied"] = not_applied
+    return result
+
+
 @offloaded
 def _create_redmine_version_action(
     project_id: Optional[Union[str, int]] = None,
@@ -751,6 +770,10 @@ def _create_redmine_version_action(
         return {"error": "project_id is required for action 'create'"}
     if name is None:
         return {"error": "name is required for action 'create'"}
+    if custom_fields is not None:
+        problem = custom_fields_problem(custom_fields)
+        if problem:
+            return {"error": problem}
 
     optional_fields: Dict[str, Any] = {
         "status": status if status is not None else "open",
@@ -771,7 +794,7 @@ def _create_redmine_version_action(
             name=name,
             **optional_fields,
         )
-        return _version_to_dict(version)
+        return _version_write_result(version, custom_fields)
     except Exception as e:
         return _handle_redmine_error(
             e,
@@ -796,6 +819,10 @@ def _update_redmine_version_action(
         return {"error": f"Invalid status '{status}'. Allowed: open, locked, closed"}
     if version_id is None:
         return {"error": "version_id is required for action 'update'"}
+    if custom_fields is not None:
+        problem = custom_fields_problem(custom_fields)
+        if problem:
+            return {"error": problem}
 
     _candidates = {
         "name": name,
@@ -814,7 +841,7 @@ def _update_redmine_version_action(
     try:
         _get_redmine_client().version.update(version_id, **update_fields)
         version = _get_redmine_client().version.get(version_id)
-        return _version_to_dict(version)
+        return _version_write_result(version, custom_fields)
     except Exception as e:
         return _handle_redmine_error(
             e,
@@ -887,11 +914,14 @@ async def manage_redmine_version(
         wiki_page_title: Associated wiki page title.
         custom_fields: Version custom field values, as Redmine's own list
             of ``{"id": N, "value": ...}`` entries. Only fields whose type
-            is "Versions" apply; Redmine ignores the others.
+            is "Versions" apply. Redmine ignores an unknown id, a field of
+            another type and one the caller may not edit without an error;
+            those ids are listed under ``custom_fields_not_applied``.
 
     Returns:
         For ``create``/``update``: full version dictionary, including its
-        ``custom_fields``.
+        ``custom_fields``, plus ``custom_fields_not_applied`` (the sent ids
+        Redmine did not store) when any value did not land.
         For ``delete``: ``{"success": True, "version_id": ...,
         "message": "..."}``.
         On error: ``{"error": "..."}``.

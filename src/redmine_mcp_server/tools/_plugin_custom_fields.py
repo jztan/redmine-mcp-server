@@ -1,4 +1,5 @@
-"""Custom field input checks and read-back for the Invoices and Finance tools.
+"""Custom field input checks and read-back for the Invoices, Finance and
+version tools.
 
 Both plugins take ``custom_fields`` as a list of ``{id, value}`` objects (the
 shape Redmine core uses) and render them back with
@@ -52,6 +53,27 @@ def custom_fields_state(after: Dict[str, Any], wanted: List[Dict[str, Any]]) -> 
         if not _same_custom_value(wanted_set, current[entry["id"]]):
             return False
     return None if unsure else True
+
+
+def custom_fields_not_applied(after: Any, wanted: List[Dict[str, Any]]) -> List[Any]:
+    """Ids of the sent custom fields the re-read does not carry as sent.
+
+    Redmine drops an unknown id, a field that does not apply to the record and
+    one the caller may not edit, and still answers success. A field missing
+    from the re-read counts as not applied. A value that cannot be compared
+    (a file field's upload token) is left out rather than reported.
+    """
+    current = {cf["id"]: cf["value"] for cf in _custom_fields_to_list(after)}
+    not_applied: List[Any] = []
+    for entry in wanted:
+        wanted_set = _custom_value_set(entry["value"])
+        if wanted_set is _UNCHECKED:
+            continue
+        if entry["id"] not in current or not _same_custom_value(
+            wanted_set, current[entry["id"]]
+        ):
+            not_applied.append(entry["id"])
+    return not_applied
 
 
 def custom_fields_out(record: Dict[str, Any]) -> List[Dict[str, Any]]:

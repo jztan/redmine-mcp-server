@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now return each version's `custom_fields` (`[{"id", "name", "value"}]`),
   which Redmine already sent but the server dropped, and
   `manage_redmine_version` accepts `custom_fields` on `create` and `update`.
+  A value that is not a list of `{id, value}` objects is refused before it
+  reaches Redmine (which answered HTTP 500), and the ids Redmine ignores
+  without an error (unknown, not a version field, not editable by the
+  caller) are listed under `custom_fields_not_applied`
+  ([#510](https://github.com/jztan/redmine-mcp-server/issues/510)).
 - RedmineUP Invoices and Finance support, each behind its own flag.
   `REDMINE_INVOICES_ENABLED` lists `manage_invoice` (list, get, create, update,
   delete, with invoice lines) and `manage_invoice_payment` (list, get, create,
