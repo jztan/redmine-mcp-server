@@ -1256,8 +1256,10 @@ class TestListRedmineVersionsIntegration:
             "project",
             "created_on",
             "updated_on",
+            "custom_fields",
         }
         assert set(version.keys()) == expected_keys
+        assert isinstance(version["custom_fields"], list)
         assert isinstance(version["id"], int)
         assert isinstance(version["name"], str)
         assert version["status"] in ("open", "locked", "closed")
