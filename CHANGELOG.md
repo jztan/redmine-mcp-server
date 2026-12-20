@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#508](https://github.com/jztan/redmine-mcp-server/issues/508)).
 
 ### Contributors
+- @maratth, added custom fields on versions
+  ([#502](https://github.com/jztan/redmine-mcp-server/pull/502)).
 - @sandrrero, requested Invoices and Finance support and tested it on their
   own instance
   ([#498](https://github.com/jztan/redmine-mcp-server/issues/498),
