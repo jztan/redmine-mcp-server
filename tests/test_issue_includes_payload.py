@@ -81,6 +81,10 @@ _INCLUDES: Dict[str, List[Dict[str, Any]]] = {
     ],
     "watchers": [{"id": 10, "name": "Watcher"}],
     "children": [{"id": 2, "tracker": {"id": 1, "name": "Bug"}, "subject": "Child"}],
+    "allowed_statuses": [
+        {"id": 1, "name": "New", "is_closed": False},
+        {"id": 5, "name": "Closed", "is_closed": True},
+    ],
 }
 
 
@@ -88,13 +92,15 @@ class _IssueEngine(SyncEngine):
     """Serves ``GET /issues/1.json`` the way Redmine renders it, and counts.
 
     ``omitted`` names includes Redmine leaves out even when asked: ``children``
-    on a leaf issue, ``watchers`` without ``view_issue_watchers``.
+    on a leaf issue, ``watchers`` without ``view_issue_watchers``. ``empty``
+    names includes rendered as ``[]``.
     """
 
     def __init__(self, **options: Any) -> None:
         super().__init__(**options)
         self.calls: List[Optional[str]] = []
         self.omitted: set = set()
+        self.empty: set = set()
 
     def request(self, method: str, url: str, **kwargs: Any) -> Dict[str, Any]:
         params = kwargs.get("params") or {}
@@ -103,7 +109,8 @@ class _IssueEngine(SyncEngine):
         issue = dict(_ISSUE)
         for name in (include or "").split(","):
             if name in _INCLUDES and name not in self.omitted:
-                issue[name] = [dict(item) for item in _INCLUDES[name]]
+                items = [] if name in self.empty else _INCLUDES[name]
+                issue[name] = [dict(item) for item in items]
         return {"issue": issue}
 
 
@@ -202,6 +209,58 @@ class TestGetRedmineIssue:
             "watchers",
             "children",
         }
+
+
+class TestAllowedStatuses:
+    """``include_allowed_statuses`` on ``get_redmine_issue``."""
+
+    @pytest.mark.asyncio
+    async def test_not_requested_or_returned_by_default(self, client):
+        result = await get_redmine_issue(1)
+        assert "allowed_statuses" not in result
+        assert "allowed_statuses" not in client.engine.calls[0].split(",")
+
+    @pytest.mark.asyncio
+    async def test_returned_from_the_same_request(self, client):
+        result = await get_redmine_issue(1, include_allowed_statuses=True)
+        assert result["allowed_statuses"] == [
+            {"id": 1, "name": "New", "is_closed": False},
+            {"id": 5, "name": "Closed", "is_closed": True},
+        ]
+        assert len(client.engine.calls) == 1
+        assert "allowed_statuses" in client.engine.calls[0].split(",")
+
+    @pytest.mark.asyncio
+    async def test_no_allowed_status_is_an_empty_list(self, client):
+        client.engine.empty = {"allowed_statuses"}
+        result = await get_redmine_issue(1, include_allowed_statuses=True)
+        assert result["allowed_statuses"] == []
+
+    @pytest.mark.asyncio
+    async def test_a_redmine_without_the_include_is_null_not_empty(self, client):
+        """Before 5.0 Redmine ignores the include: unknown, not "none"."""
+        client.engine.omitted = {"allowed_statuses"}
+        result = await get_redmine_issue(1, include_allowed_statuses=True)
+        assert result["allowed_statuses"] is None
+        assert len(client.engine.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_survives_a_narrowed_field_list(self, client):
+        result = await get_redmine_issue(
+            1,
+            include_journals=False,
+            include_attachments=False,
+            include_custom_fields=False,
+            include_allowed_statuses=True,
+            fields=["id", "status"],
+        )
+        assert set(result) == {
+            "id",
+            "status",
+            "description_sha256",
+            "allowed_statuses",
+        }
+        assert client.engine.calls == ["allowed_statuses"]
 
 
 class TestGetPrivateNotes:
