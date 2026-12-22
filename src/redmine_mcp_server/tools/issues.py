@@ -39,6 +39,7 @@ from .._decorators import ActionMode, action_dispatch
 from .._env import (
     _is_agile_enabled,
     _is_delete_disabled,
+    _is_last_seen_journal_id_required,
     _is_read_only_mode,
     _is_tags_enabled,
 )
@@ -1095,11 +1096,148 @@ def _attachments_to_list(issue: Any) -> List[Dict[str, Any]]:
     ]
 
 
+_MAX_REFUSAL_JOURNALS = 5
+
+
+def _raw_journal_ids(issue: Any) -> List[int]:
+    """Return sorted integer ids of all journals on an issue payload."""
+    raw = _included_resources(issue, "journals")
+    return sorted(
+        j_id
+        for j in raw
+        if isinstance((j_id := getattr(j, "id", None)), int)
+        and not isinstance(j_id, bool)
+    )
+
+
 def _newest_journal_id(issue: Any) -> Optional[int]:
     """Return the id of the newest journal on an issue, or None."""
-    raw = _included_resources(issue, "journals")
-    ids = [getattr(j, "id", None) for j in raw if getattr(j, "id", None) is not None]
-    return max(ids) if ids else None
+    ids = _raw_journal_ids(issue)
+    return ids[-1] if ids else None
+
+
+def _check_last_seen_journal_id(
+    issue_id: int,
+    issue: Any,
+    last_seen_journal_id: Optional[int],
+    required: bool,
+) -> Optional[Dict[str, Any]]:
+    """Refuse an update when the caller has not seen the issue's journals."""
+    raw_ids = _raw_journal_ids(issue)
+    newest_id = raw_ids[-1] if raw_ids else None
+
+    def _refuse(
+        msg: str, keep_ids: Optional[Set[int]] = None, count: Optional[int] = None
+    ) -> Dict[str, Any]:
+        shown = sorted(
+            (
+                e
+                for e in _journals_to_list(issue)
+                if keep_ids is None or e.get("id") in keep_ids
+            ),
+            key=lambda entry: entry.get("id") or 0,
+        )
+        result: Dict[str, Any] = {
+            "error": msg,
+            "code": "STALE_JOURNAL",
+            "newest_journal_id": newest_id,
+            "journals": shown[-_MAX_REFUSAL_JOURNALS:],
+        }
+        if count is not None:
+            result["unseen_journal_count"] = count
+        return result
+
+    if last_seen_journal_id is None:
+        if not required or not raw_ids:
+            return None
+        return _refuse(
+            f"Issue {issue_id} has journal entries and last_seen_journal_id is "
+            "required (REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID=true). Nothing "
+            f"was changed. Retry with last_seen_journal_id={newest_id}.",
+            count=len(raw_ids),
+        )
+
+    # Check exact membership: journal ids are global and have gaps.
+    if (
+        isinstance(last_seen_journal_id, bool)
+        or not isinstance(last_seen_journal_id, int)
+        or last_seen_journal_id not in set(raw_ids)
+    ):
+        hint = (
+            f"retry with last_seen_journal_id={newest_id}"
+            if newest_id is not None
+            else "this issue has no journal entries; retry without it"
+        )
+        return _refuse(
+            f"last_seen_journal_id {last_seen_journal_id!r} is not a journal id "
+            f"of issue {issue_id}. Nothing was changed; {hint}."
+        )
+
+    newer_ids = [jid for jid in raw_ids if jid > last_seen_journal_id]
+    if not newer_ids:
+        return None
+    noun = "entry" if len(newer_ids) == 1 else "entries"
+    return _refuse(
+        f"Issue {issue_id} has {len(newer_ids)} newer journal {noun} since "
+        f"journal {last_seen_journal_id}. Nothing was changed. Retry with "
+        f"last_seen_journal_id={newest_id}.",
+        keep_ids=set(newer_ids),
+        count=len(newer_ids),
+    )
+
+
+def _new_journals_after_update(
+    issue: Any,
+    last_seen_journal_id: Optional[int],
+    submitted_notes: Any,
+    did_write: bool,
+) -> List[Dict[str, Any]]:
+    """Return journals above last_seen_journal_id, excluding our own write."""
+    baseline = last_seen_journal_id if last_seen_journal_id is not None else 0
+    added = sorted(
+        (
+            j
+            for j in _included_resources(issue, "journals")
+            if isinstance((j_id := getattr(j, "id", None)), int)
+            and not isinstance(j_id, bool)
+            and j_id > baseline
+        ),
+        key=lambda j: getattr(j, "id", 0),
+    )
+    if not added:
+        return []
+
+    own_id: Optional[int] = None
+    norm_submitted = (
+        _normalized_newlines(submitted_notes).strip()
+        if isinstance(submitted_notes, str) and submitted_notes.strip()
+        else None
+    )
+    if did_write:
+        if norm_submitted is not None:
+            matches = [
+                j
+                for j in added
+                if isinstance(getattr(j, "notes", None), str)
+                and _normalized_newlines(getattr(j, "notes", "")).strip()
+                == norm_submitted
+            ]
+            if matches:
+                own_id = matches[-1].id
+            elif len(added) == 1 and not isinstance(
+                getattr(added[0], "notes", None), str
+            ):
+                own_id = added[0].id
+        elif len(added) == 1:
+            own_id = added[0].id
+
+    added_ids = {j.id for j in added if j.id != own_id}
+    if not added_ids:
+        return []
+    return sorted(
+        (e for e in _journals_to_list(issue) if e.get("id") in added_ids),
+        key=lambda entry: entry.get("id") or 0,
+    )
 
 
 def _augment_with_upload_result(result: Dict[str, Any], issue: Any) -> Dict[str, Any]:
@@ -1182,7 +1320,10 @@ async def get_redmine_issue(
     Args:
         issue_id: The ID of the issue to retrieve
         include_journals: Whether to include journals (comments) in the result.
-            Defaults to ``True``.
+            Defaults to ``True``. When ``True``, the result also carries
+            ``newest_journal_id`` (or ``None`` if there are none); pass
+            ``journal_limit=1, journal_order="desc"`` when only that id is
+            needed.
         include_attachments: Whether to include attachments metadata in the
             result. Defaults to ``True``.
         include_custom_fields: Whether to include custom fields in the
@@ -1325,6 +1466,7 @@ async def get_redmine_issue(
                 (getattr(issue, "description", "") or "").encode("utf-8")
             ).hexdigest()
             if include_journals:
+                result["newest_journal_id"] = _newest_journal_id(issue)
                 all_journals = _journals_to_list(issue, include_journal_values)
 
                 # Sort rather than trust what Redmine sent. IssuesController
@@ -2655,6 +2797,7 @@ async def update_redmine_issue(
     description_edits: Optional[List[Dict[str, str]]] = None,
     description_expected_sha256: Optional[str] = None,
     description_upload_id: Optional[str] = None,
+    last_seen_journal_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Update an existing Redmine issue.
 
@@ -2776,6 +2919,19 @@ async def update_redmine_issue(
             from disk to this server instead of through the conversation.
             Available when ``create_upload_ticket`` is listed. Mutually
             exclusive with the other two ways of setting it.
+        last_seen_journal_id: Highest journal id the caller has seen for this
+            issue (from ``get_redmine_issue``'s ``newest_journal_id`` or a prior
+            ``update_redmine_issue``'s ``journal_id``). Before writing, the
+            issue's journals are read; if the id is not a journal id of this
+            issue or newer entries exist (including by the caller's own user),
+            the call is refused with ``code: "STALE_JOURNAL"``, the newest few
+            entries, and ``newest_journal_id``. Private notes the caller cannot
+            see are not checked; a note deleted or made private after the read
+            causes one refusal whose ``newest_journal_id`` lets the retry
+            succeed. Set ``REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID=true`` to
+            refuse omitted values when the issue has journals. When active, the
+            result returns ``journal_id`` and any ``new_journals`` that landed
+            between read and write.
     """
 
     if _is_read_only_mode():
@@ -2788,12 +2944,6 @@ async def update_redmine_issue(
                 "'fields'."
             )
         }
-
-    upload_descriptors: List[Dict[str, Any]] = []
-    if uploads:
-        upload_descriptors, upload_error = await _build_upload_descriptors(uploads)
-        if upload_error is not None:
-            return upload_error
 
     update_fields = dict(fields)
 
@@ -2818,6 +2968,34 @@ async def update_redmine_issue(
             )
         }
 
+    require_last_seen = _is_last_seen_journal_id_required()
+    check_journals = last_seen_journal_id is not None or require_last_seen
+    prefetched_issue: Any = None
+    if check_journals:
+
+        def _read_journals() -> Any:
+            return _get_redmine_client().issue.get(issue_id, include="journals")
+
+        try:
+            prefetched_issue = await in_thread(_read_journals)
+        except Exception as exc:  # noqa: BLE001 - surfaced as an error dict
+            return _handle_redmine_error(
+                exc,
+                f"reading issue {issue_id} to check its journals",
+                {"resource_type": "issue", "resource_id": issue_id},
+            )
+        stale_error = _check_last_seen_journal_id(
+            issue_id, prefetched_issue, last_seen_journal_id, require_last_seen
+        )
+        if stale_error is not None:
+            return stale_error
+
+    upload_descriptors: List[Dict[str, Any]] = []
+    if uploads:
+        upload_descriptors, upload_error = await _build_upload_descriptors(uploads)
+        if upload_error is not None:
+            return upload_error
+
     if description_upload_id:
         staged_text, staged_error = _text_from_staged_upload(
             description_upload_id,
@@ -2829,18 +3007,21 @@ async def update_redmine_issue(
         update_fields["description"] = staged_text
 
     if description_edits is not None:
+        if prefetched_issue is not None:
+            current_issue = prefetched_issue
+        else:
 
-        def _read_description() -> Any:
-            return _get_redmine_client().issue.get(issue_id)
+            def _read_description() -> Any:
+                return _get_redmine_client().issue.get(issue_id)
 
-        try:
-            current_issue = await in_thread(_read_description)
-        except Exception as exc:  # noqa: BLE001 - surfaced as an error dict
-            return _handle_redmine_error(
-                exc,
-                f"reading issue {issue_id} to patch its description",
-                {"resource_type": "issue", "resource_id": issue_id},
-            )
+            try:
+                current_issue = await in_thread(_read_description)
+            except Exception as exc:  # noqa: BLE001 - surfaced as an error dict
+                return _handle_redmine_error(
+                    exc,
+                    f"reading issue {issue_id} to patch its description",
+                    {"resource_type": "issue", "resource_id": issue_id},
+                )
 
         patched, patch_error = _apply_text_edits(
             getattr(current_issue, "description", "") or "",
@@ -2972,7 +3153,44 @@ async def update_redmine_issue(
                 result["unapplied_fields"] = unapplied
             return result
 
+        def _fetch_updated_result(did_write: bool) -> Dict[str, Any]:
+            if upload_descriptors:
+                updated_issue = _get_redmine_client().issue.get(
+                    issue_id, include="attachments,journals"
+                )
+                result = _augment_with_upload_result(
+                    _issue_to_dict(updated_issue, include_custom_fields=True),
+                    updated_issue,
+                )
+            elif check_journals:
+                updated_issue = _get_redmine_client().issue.get(
+                    issue_id, include="journals"
+                )
+                result = _issue_to_dict(updated_issue, include_custom_fields=True)
+                result["journal_id"] = _newest_journal_id(updated_issue)
+            else:
+                updated_issue = _get_redmine_client().issue.get(issue_id)
+                result = _issue_to_dict(updated_issue, include_custom_fields=True)
+            if check_journals:
+                new_journals = _new_journals_after_update(
+                    updated_issue,
+                    last_seen_journal_id,
+                    update_fields.get("notes"),
+                    did_write,
+                )
+                if new_journals:
+                    result["new_journals"] = new_journals
+            if agile_update_needed:
+                result = _augment_with_agile_data(issue_id, result)
+            return _with_unapplied(result, updated_issue)
+
         try:
+            did_write = bool(
+                update_fields
+                or upload_descriptors
+                or tags_update_needed
+                or agile_update_needed
+            )
             if update_fields or upload_descriptors or tags_update_needed:
                 # As on create: a name that cannot be resolved, or a lookup
                 # that cannot run, is the caller's to fix, and nothing has
@@ -2998,22 +3216,7 @@ async def update_redmine_issue(
                         f"updating agile fields for issue {issue_id}",
                         {"resource_type": "issue", "resource_id": issue_id},
                     )
-            if upload_descriptors:
-                updated_issue = _get_redmine_client().issue.get(
-                    issue_id, include="attachments,journals"
-                )
-                result = _augment_with_upload_result(
-                    _issue_to_dict(updated_issue, include_custom_fields=True),
-                    updated_issue,
-                )
-                if agile_update_needed:
-                    result = _augment_with_agile_data(issue_id, result)
-                return _with_unapplied(result, updated_issue)
-            updated_issue = _get_redmine_client().issue.get(issue_id)
-            result = _issue_to_dict(updated_issue, include_custom_fields=True)
-            if agile_update_needed:
-                result = _augment_with_agile_data(issue_id, result)
-            return _with_unapplied(result, updated_issue)
+            return _fetch_updated_result(did_write)
         except ValidationError as e:
             if not _is_required_custom_field_autofill_enabled():
                 return _augment_validation_error_with_field_hint(
@@ -3086,22 +3289,7 @@ async def update_redmine_issue(
                             f"updating agile fields for issue {issue_id}",
                             {"resource_type": "issue", "resource_id": issue_id},
                         )
-                if upload_descriptors:
-                    updated_issue = _get_redmine_client().issue.get(
-                        issue_id, include="attachments,journals"
-                    )
-                    result = _augment_with_upload_result(
-                        _issue_to_dict(updated_issue, include_custom_fields=True),
-                        updated_issue,
-                    )
-                    if agile_update_needed:
-                        result = _augment_with_agile_data(issue_id, result)
-                    return _with_unapplied(result, updated_issue)
-                updated_issue = _get_redmine_client().issue.get(issue_id)
-                result = _issue_to_dict(updated_issue, include_custom_fields=True)
-                if agile_update_needed:
-                    result = _augment_with_agile_data(issue_id, result)
-                return _with_unapplied(result, updated_issue)
+                return _fetch_updated_result(True)
             except Exception as retry_error:
                 return _augment_validation_error_with_field_hint(
                     _handle_redmine_error(
