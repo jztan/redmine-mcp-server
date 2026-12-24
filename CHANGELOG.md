@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discarded it. Needs Redmine 5.0 or later; an older one gives `null`, which is
   distinct from `[]` (the workflow allows none)
   ([#520](https://github.com/jztan/redmine-mcp-server/issues/520)).
+- With `REDMINE_HELPDESK_TICKETS_ENABLED=true`, `list_redmine_issues` accepts
+  the filters the RedmineUP Helpdesk plugin adds to the issue list:
+  `customer`, `customer_company`, `ticket_source`, `vote`,
+  `ticket_reaction_time`, `ticket_first_response_time` and
+  `ticket_resolve_time`. They were refused as unregistered keys, so a
+  customer's tickets could not be listed. Redmine ignores these filters, and
+  returns every issue, when the caller lacks `view_helpdesk_tickets` or the
+  project has the Helpdesk module off. The tool detects that and returns an
+  error instead, at the cost of one extra request per Helpdesk filter. With
+  the flag off the keys are still refused
+  ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 
 ## [2.27.0] - 2026-12-20
 ### Added

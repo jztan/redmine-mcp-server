@@ -1270,6 +1270,29 @@ list_redmine_issues(
 # Returns: [{"id": 1, "subject": "Bug fix", "status": {...}}, ...]
 ```
 
+**Helpdesk filters:** with `REDMINE_HELPDESK_TICKETS_ENABLED=true` and the RedmineUP Helpdesk plugin, `filters` also accepts:
+
+| Key | Matches | Values |
+| --- | --- | --- |
+| `customer_company` | the customer's company, ignoring case | `"Acme"` (exact), `"~Acme"` (contains), `"!~Acme"`, `"*"`, `"!*"` |
+| `customer` | the customer's contact id | `12`, `"12\|15"`, `"!12"`, `"*"`, `"!*"` |
+| `ticket_source` | 0 email, 1 web, 2 phone | `0`, `"0\|1"`, `"!0"` |
+| `vote` | 0 not good, 1 just OK, 2 awesome | `2`, `"1\|2"`, `"!0"`, `"*"`, `"!*"` |
+| `ticket_reaction_time`, `ticket_first_response_time`, `ticket_resolve_time` | the ticket metric, in **minutes** | `60`, `">=60"`, `"<=60"`, `"><30\|90"`, `"*"`, `"!*"` |
+
+- Any other form is refused before a request is sent. A company name with an apostrophe needs the `~` form. In a company name the plugin reads `%` and `_` as wildcards.
+- Redmine ignores a Helpdesk filter, and returns every issue, unless the caller has `view_helpdesk_tickets` and the Helpdesk module is on where the query runs. The tool checks this with one extra request per Helpdesk filter and returns an error instead of the unfiltered list.
+- They cannot be combined with `query_id`: Redmine runs the saved query and ignores the other filters.
+- Closed tickets need `status_id="*"`, as for any other issue.
+
+```python
+list_redmine_issues(
+    project_id="support",
+    status_id="*",
+    filters={"customer_company": "Acme", "created_on": "><2026-01-01|2026-03-31"},
+)
+```
+
 ---
 
 ### `search_redmine_issues`

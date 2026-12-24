@@ -39,6 +39,7 @@ from .._decorators import ActionMode, action_dispatch
 from .._env import (
     _is_agile_enabled,
     _is_delete_disabled,
+    _is_helpdesk_tickets_enabled,
     _is_read_only_mode,
     _is_tags_enabled,
 )
@@ -46,6 +47,12 @@ from .._errors import _DELETE_DISABLED_ERROR, _READ_ONLY_ERROR, _handle_redmine_
 from .._extension_registry import (
     extension_issue_payload_skip_keys,
     extension_issue_query_filters,
+)
+from .._helpdesk_filters import (
+    HELPDESK_ISSUE_QUERY_FILTER_NAMES,
+    HELPDESK_NO_MATCH_VALUES,
+    helpdesk_filters_in,
+    reject_helpdesk_filter_values,
 )
 from .._offload import in_thread, offloaded
 from .._public_url import _public_base_url
@@ -389,6 +396,8 @@ def _reject_issue_filters(filters: Any) -> Optional[str]:
     registered = _ISSUE_QUERY_FILTER_NAMES | frozenset(extension_issue_query_filters())
     if _is_tags_enabled():
         registered |= _TAGS_ISSUE_QUERY_FILTER_NAMES
+    if _is_helpdesk_tickets_enabled():
+        registered |= HELPDESK_ISSUE_QUERY_FILTER_NAMES
     unregistered = _reject_unregistered_filter_keys(
         {k: v for k, v in filters.items() if k not in _ISSUE_REQUEST_PARAM_KEYS},
         registered,
@@ -396,9 +405,36 @@ def _reject_issue_filters(filters: Any) -> Optional[str]:
     )
     if unregistered:
         return unregistered
-    return _reject_non_scalar_filter_values(
+    non_scalar = _reject_non_scalar_filter_values(
         {k: v for k, v in filters.items() if k != "include"}
     )
+    if non_scalar:
+        return non_scalar
+    helpdesk = helpdesk_filters_in(filters)
+    if helpdesk and "query_id" in filters:
+        return (
+            f"filters['{helpdesk[0]}'] cannot be combined with query_id: Redmine "
+            "runs the saved query and ignores the other filters."
+        )
+    return reject_helpdesk_filter_values({k: filters[k] for k in helpdesk})
+
+
+def _ignored_helpdesk_filter(client: Any, filters: Dict[str, Any]) -> Optional[str]:
+    """Return the first Helpdesk filter Redmine would ignore for this request.
+
+    Redmine drops a filter the plugin did not register for the caller and
+    answers with every issue. So the same request is sent once per Helpdesk
+    filter with a value no ticket has: any row back means the filter was
+    dropped. Everything else in the request is kept, because the plugin decides
+    per project. An empty answer is safe either way, since the caller's own
+    request then has nothing to return beyond what the filter matches.
+    """
+    for name in helpdesk_filters_in(filters):
+        probe = {k: v for k, v in filters.items() if k not in ("include", "sort")}
+        probe.update({name: HELPDESK_NO_MATCH_VALUES[name], "limit": 1, "offset": 0})
+        if list(client.issue.filter(**probe)):
+            return name
+    return None
 
 
 # Batch size for /issues.json hydration. The Redmine `issue_id=` filter
@@ -1507,14 +1543,20 @@ async def list_redmine_issues(
             ``cf_<id>`` spellings and ``query_id`` (a saved query's id, from
             ``list_redmine_queries``), plus ``tags`` when
             ``REDMINE_TAGS_ENABLED=true`` (``{"tags": "Backend|Urgent"}`` is
-            either tag, ``"!*"`` is untagged); any other key is refused, naming
-            what it objected to. Each value is one scalar -- a string, number, date or
-            datetime, never a list, a dict, ``None`` or a ``bool`` (write a
-            yes/no filter as ``"1"``); ``include`` is the exception, taking a
-            list. ``limit`` and ``offset`` may be passed here too -- some
-            clients wrap every parameter into ``filters`` -- and are moved onto
-            the named parameters so their bounds apply, rather than overriding
-            them.
+            either tag, ``"!*"`` is untagged), plus the Helpdesk filters when
+            ``REDMINE_HELPDESK_TICKETS_ENABLED=true``: ``customer_company``
+            (``"Acme"`` exact, ``"~Acme"`` contains), ``customer`` (contact
+            id), ``ticket_source``, ``vote``, and ``ticket_reaction_time``,
+            ``ticket_first_response_time`` and ``ticket_resolve_time`` in
+            minutes (``">=60"``). A Helpdesk filter Redmine would ignore is an
+            error, at the cost of one extra request per Helpdesk filter. Any
+            other key is refused, naming what it objected to. Each value is one
+            scalar -- a string, number, date or datetime, never a list, a dict,
+            ``None`` or a ``bool`` (write a yes/no filter as ``"1"``);
+            ``include`` is the exception, taking a list. ``limit`` and
+            ``offset`` may be passed here too -- some clients wrap every
+            parameter into ``filters`` -- and are moved onto the named
+            parameters so their bounds apply, rather than overriding them.
 
     Returns:
         List[Dict] (default) or Dict with 'issues' and 'pagination' keys.
@@ -1685,6 +1727,21 @@ async def list_redmine_issues(
             if limit is None:
                 limit = 25
 
+            # One client for the whole call: in the per-user modes each new one
+            # opens its own connection.
+            client = _get_redmine_client()
+            ignored = _ignored_helpdesk_filter(client, filters)
+            if ignored:
+                return {
+                    "error": (
+                        f"Redmine ignored the '{ignored}' filter, so the result "
+                        "would have been every issue. It applies only with the "
+                        "RedmineUP Helpdesk plugin installed, the Helpdesk module "
+                        "enabled on the project, and the view_helpdesk_tickets "
+                        "permission there (under OAuth, also granted to the token)."
+                    )
+                }
+
             # Use python-redmine ResourceSet native pagination
             # Server-side filtering more efficient than client-side.
             # The limit is passed through whole: python-redmine pages a
@@ -1698,10 +1755,8 @@ async def list_redmine_issues(
             }
 
             # Get paginated issues from Redmine
-            logging.debug(
-                f"Calling _get_redmine_client().issue.filter with: {redmine_filters}"
-            )
-            issues = _get_redmine_client().issue.filter(**redmine_filters)
+            logging.debug(f"Calling issue.filter with: {redmine_filters}")
+            issues = client.issue.filter(**redmine_filters)
 
             # Convert ResourceSet to list (triggers server-side pagination)
             issues_list = list(issues)

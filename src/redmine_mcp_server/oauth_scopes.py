@@ -48,6 +48,7 @@ from ._env import (
     _is_read_only_mode,
     _is_tags_enabled,
 )
+from ._helpdesk_filters import helpdesk_filters_in
 
 # Redmine permissions used by the read-only MCP tools.
 READ_SCOPES: list[str] = [
@@ -321,7 +322,9 @@ HELPDESK_WRITE_SCOPES: list[str] = [
 # from silently dropping out of that search (the same gap noted for CRM
 # above). advertised_scopes() deduplicates against the CRM lists.
 HELPDESK_TICKETS_READ_SCOPES: list[str] = [
-    "view_helpdesk_tickets",  # manage_helpdesk_ticket(action=get|set_contact)
+    # manage_helpdesk_ticket(action=get|set_contact), and the Helpdesk filters
+    # of list_redmine_issues
+    "view_helpdesk_tickets",
     "view_contacts",  # manage_helpdesk_ticket(action=set_contact|create) lookup
     "view_private_contacts",  # same lookup, private contacts
 ]
@@ -814,6 +817,18 @@ def _is_note_edit(tool_name: str, arguments: Optional[dict]) -> bool:
     )
 
 
+# list_redmine_issues with a Helpdesk filter: Redmine ignores the filter for a
+# token without this scope, so ask for it only on the calls that need it.
+_HELPDESK_ISSUE_LIST_SCOPES = frozenset({"view_helpdesk_tickets"})
+
+
+def _reads_helpdesk_tickets(tool_name: str, arguments: Optional[dict]) -> bool:
+    if tool_name != "list_redmine_issues" or not _is_helpdesk_tickets_enabled():
+        return False
+    filters = (arguments or {}).get("filters")
+    return isinstance(filters, dict) and bool(helpdesk_filters_in(filters))
+
+
 def required_scopes_for_call(
     tool_name: str,
     entry: ToolScopeEntry,
@@ -841,6 +856,8 @@ def _base_scopes_for_call(
     if tool_name == "update_redmine_issue" and _is_notes_only_update(arguments):
         return _NOTES_ONLY_SCOPES
     required = scopes_for_action(entry, arguments)
+    if required is not None and _reads_helpdesk_tickets(tool_name, arguments):
+        return required | _HELPDESK_ISSUE_LIST_SCOPES
     if (
         required is not None
         and token_scopes is not None
