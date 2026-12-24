@@ -53,6 +53,7 @@ from .._helpdesk_filters import (
     HELPDESK_NO_MATCH_VALUES,
     helpdesk_filters_in,
     reject_helpdesk_filter_values,
+    wants_helpdesk_ticket,
 )
 from .._offload import in_thread, offloaded
 from .._public_url import _public_base_url
@@ -81,6 +82,7 @@ from .._validation import (
 )
 from ..server import mcp
 from .files import _build_upload_descriptors
+from .helpdesk import _HELPDESK_TICKETS_DISABLED_ERROR, add_helpdesk_tickets
 
 _VALID_ISSUE_RELATION_TYPES: Set[str] = {
     "relates",
@@ -1461,6 +1463,7 @@ async def list_redmine_issues(
     include_relations: bool = False,
     fields: Optional[List[str]] = None,
     filters: Optional[Dict[str, Any]] = None,
+    include_helpdesk_ticket: bool = False,
 ) -> Union[List[Dict[str, Any]], Dict[str, Any]]:
     """List Redmine issues with flexible filtering and pagination support.
 
@@ -1519,11 +1522,12 @@ async def list_redmine_issues(
             start_date, due_date, done_ratio, estimated_hours, spent_hours,
             total_estimated_hours, total_spent_hours, is_private, closed_on,
             created_on, updated_on, custom_fields, relations,
-            unmapped_fields. Naming ``custom_fields`` or ``relations`` here has the
-            same effect as the matching flag, including asking Redmine for the
-            relations include. ``["*"]`` or ``["all"]``, on their own, select
-            every field except those two, which need their flag -- naming one
-            alongside ``["*"]`` narrows the result to just it.
+            helpdesk_ticket, unmapped_fields. Naming ``custom_fields``,
+            ``relations`` or ``helpdesk_ticket`` here has the same effect as the
+            matching flag, including asking Redmine for the data. ``["*"]`` or
+            ``["all"]``, on their own, select every field except those three,
+            which need their flag -- naming one alongside ``["*"]`` narrows the
+            result to just it.
         filters: Redmine query filters, for what this signature does not name
             -- ``{"cf_42": "value"}`` for a custom field above all -- and for
             forms the named parameters above cannot express. It is merged
@@ -1557,6 +1561,14 @@ async def list_redmine_issues(
             ``offset`` may be passed here too -- some clients wrap every
             parameter into ``filters`` -- and are moved onto the named
             parameters so their bounds apply, rather than overriding them.
+        include_helpdesk_ticket: Add ``helpdesk_ticket`` to each issue
+            (default: False): the customer ``contact``, ``source``, ``vote``,
+            dates, and ``reaction_time``, ``first_response_time`` and
+            ``resolve_time`` in seconds, null until the plugin computes them.
+            It is null for an issue that is not a ticket, and an ``error`` for
+            a ticket the caller may not read. Needs
+            ``REDMINE_HELPDESK_TICKETS_ENABLED=true``. Costs one request per
+            100 issues plus one per project that has tickets among them.
 
     Returns:
         List[Dict] (default) or Dict with 'issues' and 'pagination' keys.
@@ -1601,6 +1613,9 @@ async def list_redmine_issues(
     filters_error = _reject_issue_filters(filters)
     if filters_error:
         return {"error": filters_error}
+    want_helpdesk_ticket = wants_helpdesk_ticket(include_helpdesk_ticket, fields)
+    if want_helpdesk_ticket and not _is_helpdesk_tickets_enabled():
+        return dict(_HELPDESK_TICKETS_DISABLED_ERROR)
 
     # Ensure cleanup task is started (lazy initialization)
     await _ensure_cleanup_started()
@@ -1777,6 +1792,11 @@ async def list_redmine_issues(
                 )
                 for issue in issues_list
             ]
+
+            if want_helpdesk_ticket and issues_list:
+                error = add_helpdesk_tickets(client, issues_list, result_issues)
+                if error:
+                    return error
 
             # Handle metadata response format
             if include_pagination_info:

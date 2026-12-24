@@ -1196,6 +1196,7 @@ A call with no filter returns the open issues of every project the caller can se
 - `include_pagination_info` (boolean, optional): Return structured response with metadata. Default: `false`. `total` is Redmine's `total_count`, read off the same response the issues came from, so it costs no extra request, and `has_next` is measured from it (`offset + limit < total`) rather than inferred from a full page. When the response carries no usable total (API metadata suppressed via `nometa` or `X-Redmine-Nometa`), `total` is `null`, never an estimate, and `has_next` falls back to the full-page inference
 - `include_custom_fields` (boolean, optional): Add `custom_fields` to each issue. Default: `false` — unlike `get_redmine_issue`, which defaults to `true`, because a list page multiplies the payload
 - `include_relations` (boolean, optional): Add `relations` to each issue. Default: `false`. Each entry is `{id, issue_id, issue_to_id, relation_type, delay}`
+- `include_helpdesk_ticket` (boolean, optional): Add `helpdesk_ticket` to each issue. Default: `false`. Needs `REDMINE_HELPDESK_TICKETS_ENABLED=true`; see **Helpdesk ticket data** below
 - `filters` (object, optional): Redmine query filters, for what the signature above does not name and for forms the named parameters cannot express. Merged *after* them, so a key here overrides the parameter of the same name -- which is the point: Redmine carries a filter's operator inside its value, and the typed parameters cannot. An operator is a prefix and alternatives join with `|`, so `{"tracker_id": "56|57"}` is either tracker, `{"assigned_to_id": "!*"}` is unassigned, `"*"` is assigned to anyone, `{"priority_id": "!4"}` is "not 4". The operator sets a filter's type accepts are Redmine's own (`app/models/issue_query.rb`): `tracker_id` and `priority_id` are `:list_with_history`, `assigned_to_id` is `:list_optional_with_history`, which is what adds `*` and `!*`. An operator the type does not accept is read as a literal value rather than erroring, and a filter Redmine cannot read at all answers 200 with the collection unnarrowed -- so check a narrowed read against what was asked for. A `cf_<id>` must be an *issue* custom field, visible to the caller, with "Used as a filter" on; without that flag it is discarded silently and the response is a plausible superset. That flag is hand-toggled by an administrator and can be cleared again, so a filter that worked yesterday can widen silently today. **Accepted keys:** the filters `IssueQuery` registers (`status_id`, `tracker_id`, `priority_id`, `project_id`, `subproject_id`, `category_id`, `fixed_version_id`, `assigned_to_id`, `author_id`, `watcher_id`, `parent_id`, `child_id`, `issue_id`, `subject`, `description`, `notes`, `any_searchable`, `start_date`, `due_date`, `created_on`, `updated_on`, `closed_on`, `done_ratio`, `estimated_hours`, `spent_time`, `is_private`, `attachment`, `attachment_description`, `updated_by`, `last_updated_by`, `member_of_group`, `assigned_to_role`, `author.group`, `author.role`, `project.status`, `fixed_version.status`, `fixed_version.due_date`, and the relation names `relates`, `duplicates`, `duplicated`, `blocks`, `blocked`, `precedes`, `follows`, `copied_to`, `copied_from`), plus `cf_<id>` with its chained spellings (`cf_<id>.cf_<id>`, `cf_<id>.due_date`, `cf_<id>.status`) and the association spellings `project.cf_<id>`, `author.cf_<id>`, `assigned_to.cf_<id>` and `fixed_version.cf_<id>`. `query_id` (a saved query's id from `list_redmine_queries`), `include` and `sort` are accepted as request parameters; `limit` and `offset` are moved onto the named parameters and bounded there. Any other key is refused with an error naming that set, because a key Redmine would not read as a filter can still be read by another layer of the request (`key` is taken as the API key ahead of the header, and `uploads` is decoded by python-redmine as files to read and upload before the list request). **Accepted values:** each value is a single scalar (string, integer, float, `date` or `datetime`); lists, dicts, `None` and `bool` are refused. Write a yes/no filter as `"1"` or `"0"`. `include` may still be a list
 - `fields` (array of strings, optional): List of field names to include in results. Default: all fields
   - Available fields: `id`, `subject`, `description`, `project`, `status`, `priority`, `tracker`, `author`, `assigned_to`, `category`, `fixed_version`, `parent`, `start_date`, `due_date`, `done_ratio`, `estimated_hours`, `spent_hours`, `total_estimated_hours`, `total_spent_hours`, `is_private`, `closed_on`, `created_on`, `updated_on`, `custom_fields`, `relations`, `unmapped_fields` — `tracker` is returned by default. `unmapped_fields` holds the top-level keys the standard Redmine API does not define (distribution or plugin additions such as Easy Redmine's `easy_sprint`), and is skipped when there are none
@@ -1290,6 +1291,24 @@ list_redmine_issues(
     project_id="support",
     status_id="*",
     filters={"customer_company": "Acme", "created_on": "><2026-01-01|2026-03-31"},
+)
+```
+
+**Helpdesk ticket data:** `include_helpdesk_ticket=True`, or naming `helpdesk_ticket` in `fields`, adds one of these to each issue:
+
+- For a ticket, `{contact: {id, name}, source, ticket_date, reaction_time, first_response_time, resolve_time, last_agent_response_at, last_customer_response_at, vote}`. The three times are in **seconds** (the filters above take minutes) and are `null` until the plugin computes them.
+- `null` for an issue that is not a Helpdesk ticket.
+- `{error}` for a ticket the caller may not read, because their role lacks `view_helpdesk_tickets` in its project. Leave these out of a count or an average instead of reading them as `null`.
+
+It costs one request per 100 issues, plus one per project that has tickets among them. The message body and email addresses are left out; `manage_helpdesk_ticket(action="get")` returns them for one ticket.
+
+```python
+list_redmine_issues(
+    project_id="support",
+    status_id="*",
+    limit=100,
+    fields=["id", "subject", "helpdesk_ticket"],
+    filters={"customer_company": "Acme"},
 )
 ```
 

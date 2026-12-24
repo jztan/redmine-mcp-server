@@ -1,10 +1,11 @@
-"""The issue filters the RedmineUP Helpdesk plugin adds to ``IssueQuery``.
+"""What ``list_redmine_issues`` takes from the RedmineUP Helpdesk plugin.
 
-The plugin registers them only for a caller who holds ``view_helpdesk_tickets``
-where the query runs, with the Helpdesk module on. For anyone else Redmine
-drops the filter and answers 200 with the collection unnarrowed, so accepting
-the key is not enough: ``list_redmine_issues`` also checks, per call, that the
-filter took effect. :data:`HELPDESK_NO_MATCH_VALUES` is what it checks with.
+The plugin adds filters to ``IssueQuery``, but only for a caller who holds
+``view_helpdesk_tickets`` where the query runs, with the Helpdesk module on. For
+anyone else Redmine drops the filter and answers 200 with the collection
+unnarrowed, so accepting the key is not enough: ``list_redmine_issues`` also
+checks, per call, that the filter took effect. :data:`HELPDESK_NO_MATCH_VALUES`
+is what it checks with.
 
 Names and value forms were verified on Helpdesk 4.2.9 with Redmine 6.1.
 """
@@ -75,6 +76,13 @@ def helpdesk_filters_in(filters: Dict[str, Any]) -> List[str]:
     return sorted(
         (HELPDESK_ISSUE_QUERY_FILTER_NAMES & filters.keys())
         - frozenset(extension_issue_query_filters())
+    )
+
+
+def wants_helpdesk_ticket(include_helpdesk_ticket: Any, fields: Any) -> bool:
+    """Whether a ``list_redmine_issues`` call asks for ticket data."""
+    return bool(include_helpdesk_ticket) or (
+        isinstance(fields, (list, tuple)) and "helpdesk_ticket" in fields
     )
 
 

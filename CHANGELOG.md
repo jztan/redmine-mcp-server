@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error instead, at the cost of one extra request per Helpdesk filter. With
   the flag off the keys are still refused
   ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
+- `list_redmine_issues` takes `include_helpdesk_ticket`, which adds a
+  `helpdesk_ticket` to each issue: the customer contact, source, vote, and the
+  reaction, first response and resolve times in seconds.
+  `manage_helpdesk_ticket(action="get")` reads one ticket at a time. Ticket
+  data is returned only for issues the caller can see, in projects where they
+  may read tickets. Needs `REDMINE_HELPDESK_TICKETS_ENABLED=true`
+  ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 
 ## [2.27.0] - 2026-12-20
 ### Added
