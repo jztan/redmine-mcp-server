@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.28.0] - 2026-12-26
 ### Added
 - `get_redmine_issue` accepts `include_allowed_statuses=true` and returns
   `allowed_statuses` (`[{"id", "name", "is_closed"}]`), the statuses the
@@ -2909,6 +2911,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comprehensive authentication support (username/password and API key)
 - Docker containerization support
 
+[2.28.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.28.0
 [2.27.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.27.0
 [2.26.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.26.0
 [2.25.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.25.0
