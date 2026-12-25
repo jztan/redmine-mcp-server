@@ -39,6 +39,7 @@ def _issue(journals, description="desc", issue_id=7):
 @pytest.fixture
 def mock_redmine():
     with patch("redmine_mcp_server._client.redmine") as mock:
+        mock.user.get.return_value = SimpleNamespace(id=1)
         yield mock
 
 
@@ -172,3 +173,115 @@ async def test_description_edits_reuses_prefetched_issue(mock_redmine):
     )
     assert "error" not in res and res["journal_id"] == 11
     assert mock_redmine.issue.get.call_count == 2
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_noop_field_update_does_not_hide_colleague_note(mock_redmine):
+    # No-op status update creates no journal for us; colleague note must surface.
+    colleague = _journal(11, "colleague note", user_id=2)
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(10)]),
+        _issue([_journal(10), colleague]),
+    ]
+    res = await update_redmine_issue(7, {"status_id": 2}, last_seen_journal_id=10)
+    assert "error" not in res and res["journal_id"] == 11
+    assert [j["id"] for j in res["new_journals"]] == [11]
+    assert "<insecure-content-" in res["new_journals"][0]["notes"]
+
+    # Same-user note from another session must not match a note-less write.
+    own_other_tab = _journal(12, "note from another tab", user_id=1)
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(11)]),
+        _issue([_journal(11), own_other_tab]),
+    ]
+    res2 = await update_redmine_issue(7, {"status_id": 2}, last_seen_journal_id=11)
+    assert [j["id"] for j in res2["new_journals"]] == [12]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_field_only_change_followed_by_colleague_note(mock_redmine):
+    own = _journal(
+        11,
+        user_id=1,
+        details=[
+            {
+                "property": "attr",
+                "name": "status_id",
+                "old_value": "1",
+                "new_value": "2",
+            }
+        ],
+    )
+    colleague = _journal(12, "looks good", user_id=2)
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(10)]),
+        _issue([_journal(10), own, colleague]),
+    ]
+    res = await update_redmine_issue(7, {"status_id": 2}, last_seen_journal_id=10)
+    assert "error" not in res and res["journal_id"] == 12
+    assert [j["id"] for j in res["new_journals"]] == [12]
+    assert "<insecure-content-" in res["new_journals"][0]["notes"]
+
+    # Same field changed by a different user is not skipped.
+    colleague_status = _journal(
+        13,
+        user_id=2,
+        details=[
+            {
+                "property": "attr",
+                "name": "status_id",
+                "old_value": "2",
+                "new_value": "3",
+            }
+        ],
+    )
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(12)]),
+        _issue([_journal(12), colleague_status]),
+    ]
+    res2 = await update_redmine_issue(7, {"status_id": 2}, last_seen_journal_id=12)
+    assert [j["id"] for j in res2["new_journals"]] == [13]
+
+    # Journal with extra unrelated details is not skipped either.
+    extra_detail = _journal(
+        14,
+        user_id=1,
+        details=[
+            {
+                "property": "attr",
+                "name": "status_id",
+                "old_value": "1",
+                "new_value": "2",
+            },
+            {
+                "property": "attr",
+                "name": "priority_id",
+                "old_value": "2",
+                "new_value": "4",
+            },
+        ],
+    )
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(13)]),
+        _issue([_journal(13), extra_detail]),
+    ]
+    res3 = await update_redmine_issue(7, {"status_id": 2}, last_seen_journal_id=13)
+    assert [j["id"] for j in res3["new_journals"]] == [14]
+
+    # Custom field detail matches cf_<id> write; colleague note stays.
+    own_cf = _journal(
+        15,
+        user_id=1,
+        details=[{"property": "cf", "name": "7", "old_value": "A", "new_value": "B"}],
+    )
+    colleague2 = _journal(16, "ping", user_id=2)
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(14)]),
+        _issue([_journal(14), own_cf, colleague2]),
+    ]
+    res4 = await update_redmine_issue(
+        7, {"custom_fields": [{"id": 7, "value": "B"}]}, last_seen_journal_id=14
+    )
+    assert [j["id"] for j in res4["new_journals"]] == [16]

@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discarded it. Needs Redmine 5.0 or later; an older one gives `null`, which is
   distinct from `[]` (the workflow allows none)
   ([#520](https://github.com/jztan/redmine-mcp-server/issues/520)).
+- Optimistic journal guard for `update_redmine_issue`: `get_redmine_issue` now
+  returns `newest_journal_id` when journals are included, and
+  `update_redmine_issue` accepts `last_seen_journal_id` to refuse writes with
+  `STALE_JOURNAL` when the id does not match the issue's journals or newer
+  entries exist. An optional `REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID=true`
+  flag refuses writes that omit it once an issue has journals
+  ([#479](https://github.com/jztan/redmine-mcp-server/issues/479)).
 
 ## [2.27.0] - 2026-12-20
 ### Added
