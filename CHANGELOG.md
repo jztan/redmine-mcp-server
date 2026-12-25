@@ -45,6 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `REDMINE_HELPDESK_TICKETS_ENABLED=true`
   ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 
+### Contributors
+- @mmahmed, added the statuses an issue allows to `get_redmine_issue`, and
+  Helpdesk filters and ticket data to `list_redmine_issues`
+  ([#521](https://github.com/jztan/redmine-mcp-server/pull/521),
+  [#523](https://github.com/jztan/redmine-mcp-server/pull/523)).
+- @zt90nqm, added the `last_seen_journal_id` guard to `update_redmine_issue`
+  ([#519](https://github.com/jztan/redmine-mcp-server/pull/519)).
+- @mliebischer, reported writes that went out on a stale read of the issue
+  and proposed the journal guard
+  ([#479](https://github.com/jztan/redmine-mcp-server/issues/479)).
+
 ## [2.27.0] - 2026-12-20
 ### Added
 - Version custom fields. `list_redmine_versions` and `manage_redmine_version`
