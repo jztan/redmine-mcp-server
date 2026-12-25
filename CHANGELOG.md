@@ -45,7 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `REDMINE_HELPDESK_TICKETS_ENABLED=true`
   ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 
+### Fixed
+- Security: `copy_issue` passed `field_overrides` to python-redmine unchecked,
+  so an `uploads` entry with a `path` made the server read that file from its
+  own disk and attach it to the copied issue, outside the file roots the
+  upload path enforces. Any caller allowed to copy issues could read `.env`
+  or other users' staged uploads this way. `uploads` in `field_overrides` is
+  now refused; a copy still takes the source issue's attachments through
+  `copy_attachments`.
+
 ### Contributors
+- @ucsurf, reported the `copy_issue` file read, privately
 - @mmahmed, added the statuses an issue allows to `get_redmine_issue`, and
   Helpdesk filters and ticket data to `list_redmine_issues`
   ([#521](https://github.com/jztan/redmine-mcp-server/pull/521),

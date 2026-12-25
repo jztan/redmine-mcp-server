@@ -3636,7 +3636,10 @@ def copy_issue(
             the new issue.
         field_overrides: Optional dict (or JSON object string) of field
             values to override on the copy (e.g.,
-            ``{"assigned_to_id": 5, "description": "..."}``).
+            ``{"assigned_to_id": 5, "description": "..."}``). ``uploads``
+            is refused: attachments come from the source issue
+            (``copy_attachments``), and new files are attached afterwards
+            with ``update_redmine_issue``.
 
     Returns:
         Dictionary containing the newly created issue. On failure a dict
@@ -3654,6 +3657,20 @@ def copy_issue(
     # Prevent accidental overwrite of resolved positional-like params.
     overrides.pop("issue_id", None)
     overrides.pop("copy_from", None)
+
+    # python-redmine decodes an ``uploads`` value by reading each item's
+    # ``path`` off this server's filesystem and posting it to /uploads.json,
+    # with none of the root checks the real upload path applies. A copy's
+    # attachments come from the source issue (``copy_attachments``).
+    if "uploads" in overrides:
+        return {
+            "error": (
+                "field_overrides may not contain 'uploads'. A copy takes its "
+                "attachments from the source issue (copy_attachments); attach "
+                "new files afterwards with update_redmine_issue's 'uploads' "
+                "parameter."
+            )
+        }
 
     if project_id is not None:
         overrides["project_id"] = project_id
