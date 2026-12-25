@@ -35,7 +35,7 @@ from .._errors import (
     _scrub_error_message,
 )
 from .._offload import offloaded
-from .._serialization import wrap_insecure_content
+from .._serialization import _REDMINE_API_PAGE_CAP, wrap_insecure_content
 from .._validation import _is_positive_int
 from .._plugin_visibility import plugin_tag
 from ..server import mcp
@@ -226,6 +226,12 @@ _TICKET_WRAPPED_FIELDS = (
 )
 
 
+_NO_TICKETS_ENDPOINT = (
+    "Redmine has no /helpdesk_tickets endpoint. Check that the RedmineUP "
+    "Helpdesk plugin is installed and enabled."
+)
+
+
 class _Refusal(Exception):
     """A check failed before anything was written; ``message`` is for the caller."""
 
@@ -234,11 +240,14 @@ class _Refusal(Exception):
         self.message = message
 
 
-def _api_get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+def _api_get(
+    path: str, params: Optional[Dict[str, Any]] = None, client: Any = None
+) -> Any:
     # Lazy lookup so tests patching `_client.REDMINE_URL` are honored.
     from .. import _client
 
-    client = _get_redmine_client()
+    if client is None:
+        client = _get_redmine_client()
     return client.engine.request(
         "get", f"{_client.REDMINE_URL}{path}", params=params or {}
     )
@@ -274,10 +283,7 @@ def _fetch_ticket(issue_id: int) -> Dict[str, Any]:
     try:
         payload = _api_get(f"/helpdesk_tickets/{issue_id}.json")
     except ResourceNotFoundError:
-        raise _Refusal(
-            "Redmine has no /helpdesk_tickets endpoint. Check that the "
-            "RedmineUP Helpdesk plugin is installed and enabled."
-        )
+        raise _Refusal(_NO_TICKETS_ENDPOINT)
     except ForbiddenError:
         raise _Refusal(
             f"Reading Helpdesk ticket {issue_id} needs view_helpdesk_tickets "
@@ -298,11 +304,8 @@ def _contact_ref(contact: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def _ticket_to_dict(issue_id: int, ticket: Dict[str, Any]) -> Dict[str, Any]:
-    result: Dict[str, Any] = {
-        "issue_id": issue_id,
-        "contact": _contact_ref(ticket.get("contact")),
-    }
+def _ticket_plain_fields(ticket: Dict[str, Any]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {"contact": _contact_ref(ticket.get("contact"))}
     for key in _TICKET_PLAIN_FIELDS:
         result[key] = ticket.get(key)
     # Helpdesk 4.4 renamed this to ``last_contact_response_at`` (#423). The
@@ -310,9 +313,135 @@ def _ticket_to_dict(issue_id: int, ticket: Dict[str, Any]) -> Dict[str, Any]:
     result["last_customer_response_at"] = ticket.get(
         "last_contact_response_at", ticket.get("last_customer_response_at")
     )
+    return result
+
+
+def _ticket_to_dict(issue_id: int, ticket: Dict[str, Any]) -> Dict[str, Any]:
+    result = {"issue_id": issue_id, **_ticket_plain_fields(ticket)}
     for key in _TICKET_WRAPPED_FIELDS:
         result[key] = wrap_insecure_content(ticket.get(key))
     return result
+
+
+_TICKET_NOT_PERMITTED = {
+    "error": (
+        "Not permitted: needs view_helpdesk_tickets and the Helpdesk module "
+        "enabled on this issue's project."
+    )
+}
+
+
+def _ticket_summary(ticket: Dict[str, Any]) -> Dict[str, Any]:
+    """What an issue list carries per ticket.
+
+    The message body repeats the issue description, and the addresses belong to
+    a read of one ticket. The plugin sends "" for a metric or date it does not
+    have; here that is ``None``.
+    """
+    plain = _ticket_plain_fields(ticket)
+    del plain["is_incoming"]
+    return {key: None if value == "" else value for key, value in plain.items()}
+
+
+def _may_read_tickets_like(client: Any, issue_id: int, is_ticket: bool) -> bool:
+    """Whether the caller may read tickets in the project of this issue.
+
+    The plugin checks the permission before it looks for the ticket, so a plain
+    issue will do: a 404 there means allowed, but not a ticket. For a known
+    ticket a 404 says nothing about the permission, so it counts as denied.
+    """
+    try:
+        _api_get(f"/helpdesk_tickets/{issue_id}.json", client=client)
+    except ForbiddenError:
+        return False
+    except ResourceNotFoundError:
+        return not is_ticket
+    return True
+
+
+def _fetch_ticket_batch(client: Any, batch: List[int]) -> Dict[int, Dict[str, Any]]:
+    """The tickets among these issues, keyed by issue id."""
+    try:
+        payload = _api_get(
+            "/helpdesk_tickets.json",
+            {
+                "issue_id": ",".join(str(i) for i in batch),
+                "limit": _REDMINE_API_PAGE_CAP,
+            },
+            client=client,
+        )
+    except ResourceNotFoundError:
+        raise _Refusal(_NO_TICKETS_ENDPOINT)
+    except ForbiddenError:
+        raise _Refusal(
+            "include_helpdesk_ticket needs view_helpdesk_tickets, and the "
+            "Helpdesk module enabled, on at least one project."
+        )
+    rows = payload.get("helpdesk_tickets") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise _Refusal("Redmine sent no Helpdesk ticket list.")
+    total = payload.get("total_count")
+    # Without a total, a full page may have been cut short.
+    full_page = len(rows) >= _REDMINE_API_PAGE_CAP
+    if total > len(rows) if isinstance(total, int) else full_page:
+        raise _Refusal(
+            f"Redmine sent only {len(rows)} Helpdesk tickets, so the result "
+            "may be incomplete. Retry with a smaller limit."
+        )
+    tickets: Dict[int, Dict[str, Any]] = {}
+    for row in rows:
+        issue_id = row.get("id") if isinstance(row, dict) else None
+        # Skipping such a row would report a ticket as a plain issue.
+        if issue_id not in batch:
+            raise _Refusal(
+                "Redmine sent a Helpdesk ticket that was not asked for, so ticket "
+                "data cannot be matched to issues on this version."
+            )
+        # Nothing in the plugin's schema stops an issue having two tickets.
+        tickets.setdefault(issue_id, row)
+    return tickets
+
+
+def add_helpdesk_tickets(
+    client: Any, issues: List[Any], rows: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Set ``helpdesk_ticket`` on each row of an issue list.
+
+    ``issues`` must come from an issue read made as the caller, and ``rows`` are
+    the same issues serialized, in the same order. Only those ids are asked for.
+    Some Helpdesk versions leave out tickets the caller may not read and others
+    send them, so one issue per project is read on its own to learn whether the
+    caller may read tickets there. If not, every issue of the project gets an
+    ``error``. Elsewhere an issue that is not a ticket gets ``None``.
+
+    Returns an error dict when the ticket data cannot be read, else ``None``.
+    """
+    ids = [issue.id for issue in issues]
+    tickets: Dict[int, Dict[str, Any]] = {}
+    try:
+        for start in range(0, len(ids), _REDMINE_API_PAGE_CAP):
+            batch = ids[start : start + _REDMINE_API_PAGE_CAP]
+            tickets.update(_fetch_ticket_batch(client, batch))
+    except _Refusal as refusal:
+        return {"error": refusal.message}
+
+    sample_by_project: Dict[int, int] = {}
+    for issue in issues:
+        if issue.id in tickets or issue.project.id not in sample_by_project:
+            sample_by_project[issue.project.id] = issue.id
+    denied = {
+        project_id
+        for project_id, issue_id in sample_by_project.items()
+        if not _may_read_tickets_like(client, issue_id, issue_id in tickets)
+    }
+    for issue, row in zip(issues, rows):
+        if issue.project.id in denied:
+            row["helpdesk_ticket"] = dict(_TICKET_NOT_PERMITTED)
+        elif issue.id not in tickets:
+            row["helpdesk_ticket"] = None
+        else:
+            row["helpdesk_ticket"] = _ticket_summary(tickets[issue.id])
+    return None
 
 
 @offloaded
