@@ -1241,26 +1241,62 @@ def _journal_user_id(journal: Any) -> Optional[int]:
     return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
 
 
+def _sent_value_matches(sent: Any, new_value: Any) -> bool:
+    """Whether a journal detail's new_value is the value this write sent.
+
+    Unsure means no: an own entry reported as new is harmless, while a
+    colleague's entry taken for ours would be hidden.
+    """
+    if isinstance(sent, (list, tuple, set)):
+        # A multi-value field writes one detail per value added or removed.
+        return new_value is None or any(_sent_value_matches(v, new_value) for v in sent)
+    if sent is None or sent == "":
+        return new_value is None or new_value == ""
+    if new_value is None:
+        return False
+    if isinstance(sent, bool):
+        return str(new_value).lower() in (("1", "true") if sent else ("0", "false"))
+    if hasattr(sent, "isoformat"):
+        sent = sent.isoformat()
+    if isinstance(sent, (int, float)) or isinstance(new_value, (int, float)):
+        try:
+            return float(sent) == float(new_value)
+        except (TypeError, ValueError):
+            return False
+    return _normalized_newlines(str(sent)).strip() == (
+        _normalized_newlines(str(new_value)).strip()
+    )
+
+
 def _journal_detail_matches_sent(
     detail: Any,
-    sent_attr_names: Set[str],
-    sent_cf_ids: Set[str],
+    sent_attr_values: Dict[str, Any],
+    sent_cf_values: Dict[str, Any],
     sent_attachments: bool,
     sent_tags: bool,
 ) -> bool:
-    """Whether one journal detail item corresponds to a field sent in this write."""
+    """Whether one journal detail item records a value sent in this write."""
     if isinstance(detail, dict):
         prop = detail.get("property")
         name = detail.get("name")
+        new_value = detail.get("new_value")
     else:
         prop = getattr(detail, "property", None)
         name = getattr(detail, "name", None)
+        new_value = getattr(detail, "new_value", None)
     if prop == "attr":
-        return isinstance(name, str) and (
-            name in sent_attr_names or (sent_tags and name in ("tag_list", "tags"))
+        if not isinstance(name, str):
+            return False
+        if sent_tags and name in ("tag_list", "tags"):
+            return True
+        return name in sent_attr_values and _sent_value_matches(
+            sent_attr_values[name], new_value
         )
     if prop == "cf":
-        return name is not None and str(name) in sent_cf_ids
+        key = str(name) if name is not None else None
+        return key in sent_cf_values and _sent_value_matches(
+            sent_cf_values[key], new_value
+        )
     if prop == "attachment":
         return sent_attachments
     return False
@@ -1270,8 +1306,8 @@ def _journal_matches_write(
     journal: Any,
     caller_user_id: Optional[int],
     norm_submitted: Optional[str],
-    sent_attr_names: Set[str],
-    sent_cf_ids: Set[str],
+    sent_attr_values: Dict[str, Any],
+    sent_cf_values: Dict[str, Any],
     sent_attachments: bool,
     sent_tags: bool,
 ) -> bool:
@@ -1297,7 +1333,7 @@ def _journal_matches_write(
         return False
     return all(
         _journal_detail_matches_sent(
-            detail, sent_attr_names, sent_cf_ids, sent_attachments, sent_tags
+            detail, sent_attr_values, sent_cf_values, sent_attachments, sent_tags
         )
         for detail in details
     )
@@ -1335,18 +1371,18 @@ def _new_journals_after_update(
     if did_write:
         uid = caller_user_id if caller_user_id is not None else _current_user_id()
         sf = sent_fields or {}
-        sent_attr_names = {k for k in sf if k not in _NON_ATTR_SENT_KEYS}
+        sent_attr_values = {k: v for k, v in sf.items() if k not in _NON_ATTR_SENT_KEYS}
         if "parent_issue_id" in sf:
-            sent_attr_names.add("parent_id")
+            sent_attr_values["parent_id"] = sf["parent_issue_id"]
         raw_cfs = sf.get("custom_fields")
-        sent_cf_ids = (
+        sent_cf_values = (
             {
-                str(cf["id"])
+                str(cf["id"]): cf.get("value")
                 for cf in raw_cfs
                 if isinstance(cf, dict) and cf.get("id") is not None
             }
             if isinstance(raw_cfs, list)
-            else set()
+            else {}
         )
         sent_attachments = bool(sf.get("uploads") or sf.get("deleted_attachment_ids"))
         sent_tags = "tag_list" in sf
@@ -1357,14 +1393,16 @@ def _new_journals_after_update(
                 j,
                 uid,
                 norm_submitted,
-                sent_attr_names,
-                sent_cf_ids,
+                sent_attr_values,
+                sent_cf_values,
                 sent_attachments,
                 sent_tags,
             )
         ]
-        if matches:
-            own_id = matches[-1].id
+        # Two matching entries cannot be told apart (an identical write may
+        # land before or after ours), so both are reported.
+        if len(matches) == 1:
+            own_id = matches[0].id
 
     added_ids = {j.id for j in added if j.id != own_id}
     if not added_ids:

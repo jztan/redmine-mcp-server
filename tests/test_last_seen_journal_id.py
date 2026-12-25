@@ -135,7 +135,7 @@ async def test_require_env_switch(mock_redmine, monkeypatch):
     "fields,post,expected_ids",
     [
         ({"notes": "mine"}, [_journal(11, "theirs"), _journal(12, "mine")], [11]),
-        ({"notes": "same"}, [_journal(11, "same"), _journal(12, "same")], [11]),
+        ({"notes": "same"}, [_journal(11, "same"), _journal(12, "same")], [11, 12]),
         (
             {"status_id": 2},
             [_journal(11, "theirs"), _journal(12, details=[{"property": "attr"}])],
@@ -285,3 +285,64 @@ async def test_field_only_change_followed_by_colleague_note(mock_redmine):
         7, {"custom_fields": [{"id": 7, "value": "B"}]}, last_seen_journal_id=14
     )
     assert [j["id"] for j in res4["new_journals"]] == [16]
+
+
+def _attr_change(name, old, new):
+    return {"property": "attr", "name": name, "old_value": old, "new_value": new}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_same_user_same_field_other_value_is_reported(mock_redmine):
+    # Two sessions under one account (#479 case 2): our write sets done_ratio
+    # to 90, the other session sets it to 80 right after. Only the entry whose
+    # value matches what we sent is ours.
+    own = _journal(11, user_id=1, details=[_attr_change("done_ratio", "50", "90")])
+    other = _journal(12, user_id=1, details=[_attr_change("done_ratio", "90", "80")])
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(10)]),
+        _issue([_journal(10), own, other]),
+    ]
+    res = await update_redmine_issue(7, {"done_ratio": 90}, last_seen_journal_id=10)
+    assert "error" not in res
+    assert [j["id"] for j in res["new_journals"]] == [12]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_same_user_same_custom_field_other_value_is_reported(mock_redmine):
+    own = _journal(
+        11,
+        user_id=1,
+        details=[{"property": "cf", "name": "4", "old_value": "a", "new_value": "b"}],
+    )
+    other = _journal(
+        12,
+        user_id=1,
+        details=[{"property": "cf", "name": "4", "old_value": "b", "new_value": "c"}],
+    )
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(10)]),
+        _issue([_journal(10), own, other]),
+    ]
+    res = await update_redmine_issue(
+        7, {"custom_fields": [{"id": 4, "value": "b"}]}, last_seen_journal_id=10
+    )
+    assert "error" not in res
+    assert [j["id"] for j in res["new_journals"]] == [12]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_identical_notes_from_the_same_user_are_both_reported(mock_redmine):
+    # An identical note may land before or after ours, so neither can be
+    # taken for ours: both are reported rather than one hidden.
+    first = _journal(11, "done", user_id=1)
+    second = _journal(12, "done", user_id=1)
+    mock_redmine.issue.get.side_effect = [
+        _issue([_journal(10)]),
+        _issue([_journal(10), first, second]),
+    ]
+    res = await update_redmine_issue(7, {"notes": "done"}, last_seen_journal_id=10)
+    assert "error" not in res
+    assert [j["id"] for j in res["new_journals"]] == [11, 12]
