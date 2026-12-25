@@ -51,6 +51,7 @@ from .._extension_registry import (
 from .._helpdesk_filters import (
     HELPDESK_FILTER_OTHER_NAME,
     HELPDESK_ISSUE_QUERY_FILTER_NAMES,
+    HELPDESK_MAIN_PROJECT_ONLY,
     HELPDESK_NO_MATCH_VALUES,
     helpdesk_filters_in,
     reject_helpdesk_filter_values,
@@ -419,6 +420,13 @@ def _reject_issue_filters(filters: Any) -> Optional[str]:
             f"filters['{helpdesk[0]}'] cannot be combined with query_id: Redmine "
             "runs the saved query and ignores the other filters."
         )
+    subprojects = filters.get("subproject_id", HELPDESK_MAIN_PROJECT_ONLY)
+    if helpdesk and subprojects != HELPDESK_MAIN_PROJECT_ONLY:
+        return (
+            f"filters['{helpdesk[0]}'] searches one project, so subproject_id can "
+            f'only be "{HELPDESK_MAIN_PROJECT_ONLY}". Search each subproject on '
+            "its own by passing it as project_id."
+        )
     return reject_helpdesk_filter_values({k: filters[k] for k in helpdesk})
 
 
@@ -440,12 +448,15 @@ def _redmine_applies(client: Any, filters: Dict[str, Any], name: str) -> bool:
 def _apply_helpdesk_filters(
     client: Any, filters: Dict[str, Any]
 ) -> Tuple[Dict[str, Any], Optional[str]]:
-    """Name each Helpdesk filter as this server does.
+    """Name each Helpdesk filter as this server does, in the main project only.
 
     Returns the filters to send, and the first Helpdesk filter that Redmine
     would ignore under either of its names.
     """
-    for name in helpdesk_filters_in(filters):
+    names = helpdesk_filters_in(filters)
+    if names:
+        filters = {**filters, "subproject_id": HELPDESK_MAIN_PROJECT_ONLY}
+    for name in names:
         if _redmine_applies(client, filters, name):
             continue
         other = HELPDESK_FILTER_OTHER_NAME.get(name)
@@ -1572,9 +1583,10 @@ async def list_redmine_issues(
             (``"Acme"`` exact, ``"~Acme"`` contains), ``helpdesk_contact``
             (contact id), ``ticket_source``, ``vote``, and ``ticket_reaction_time``,
             ``ticket_first_response_time`` and ``ticket_resolve_time`` in
-            minutes (``">=60"``). They need a ``project_id``. A Helpdesk
-            filter Redmine would ignore is an error, at the cost of one or two
-            extra requests per Helpdesk filter. Any other key is refused,
+            minutes (``">=60"``). They need a ``project_id`` and leave out
+            its subprojects. A Helpdesk filter Redmine would ignore is an
+            error, at the cost of one or two extra requests per Helpdesk
+            filter. Any other key is refused,
             naming what it objected to. Each value is one scalar -- a string,
             number, date or datetime, never a list, a dict, ``None`` or a
             ``bool`` (write a yes/no filter as ``"1"``); ``include`` is the

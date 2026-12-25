@@ -21,12 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ticket_reaction_time`, `ticket_first_response_time` and
   `ticket_resolve_time`. `customer` and `customer_company`, the names of the
   first two before Helpdesk 4.3.1, are accepted as aliases. The filters need a
-  `project_id`. They were refused as unregistered keys, so a customer's tickets
-  could not be listed. Redmine ignores these filters, and returns every issue,
-  when the caller lacks `view_helpdesk_tickets` or the project has the Helpdesk
-  module off. The tool detects that and returns an error instead, at the cost
-  of one extra request per Helpdesk filter, or two when the server knows the
-  filter by its other name. With the flag off the keys are still refused
+  `project_id` and search that project only, not its subprojects. They were
+  refused as unregistered keys, so a customer's tickets could not be listed.
+  Redmine ignores these filters, and returns every issue, when the caller lacks
+  `view_helpdesk_tickets` or the project has the Helpdesk module off. The tool
+  detects that and returns an error instead, at the cost of one extra request
+  per Helpdesk filter, or two when it has to try a filter's other name, even if
+  that one is refused as well. With the flag off the keys are still refused
   ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 - `list_redmine_issues` takes `include_helpdesk_ticket`, which adds a
   `helpdesk_ticket` to each issue: the customer contact, source, vote, and the

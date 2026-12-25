@@ -1281,10 +1281,10 @@ list_redmine_issues(
 | `vote` | 0 not good, 1 just OK, 2 awesome | `2`, `"1\|2"`, `"!0"`, `"*"`, `"!*"` |
 | `ticket_reaction_time`, `ticket_first_response_time`, `ticket_resolve_time` | the ticket metric, in **minutes** | `60`, `">=60"`, `"<=60"`, `"><30\|90"`, `"*"`, `"!*"` |
 
-- They need a `project_id`. Redmine checks the permission on that project only, so when it also lists subprojects, a filter matches tickets there even if the caller may not read them.
+- They need a `project_id` and search that project only, not its subprojects. The tool sends `subproject_id="!*"` and refuses any other `subproject_id`; to search a subproject, pass it as `project_id`.
 - `customer_company` and `customer`, the names of the first two before Helpdesk 4.3.1, are accepted as aliases. Either name works on either version.
 - Any other form is refused before a request is sent. A company name with an apostrophe needs the `~` form. In a company name the plugin reads `%` and `_` as wildcards.
-- Redmine ignores a Helpdesk filter, and returns every issue, unless the caller has `view_helpdesk_tickets` and the Helpdesk module is on where the query runs. The tool checks this with one extra request per Helpdesk filter, or two when the server knows the filter by its other name, and returns an error instead of the unfiltered list.
+- Redmine ignores a Helpdesk filter, and returns every issue, unless the caller has `view_helpdesk_tickets` and the Helpdesk module is on where the query runs. The tool checks this with one extra request per Helpdesk filter and returns an error instead of the unfiltered list. `contact_company`, `helpdesk_contact` and their aliases cost two when Redmine ignores the name given, because the tool then tries the other name, whether that one works or is refused as well.
 - They cannot be combined with `query_id`: Redmine runs the saved query and ignores the other filters.
 - Closed tickets need `status_id="*"`, as for any other issue.
 

@@ -224,6 +224,38 @@ async def test_a_project_in_filters_scopes_the_check(redmine, arguments):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{}, {"subproject_id": "!*"}])
+@pytest.mark.parametrize("name", sorted(HELPDESK_ISSUE_QUERY_FILTER_NAMES))
+async def test_subprojects_are_left_out(redmine, name, extra):
+    """Redmine checks the permission on the main project only."""
+    redmine.applied.discard("contact_company")
+    await list_redmine_issues(project_id=7, filters={name: "1", **extra})
+
+    assert len(redmine.calls) >= 2
+    assert all(call["subproject_id"] == "!*" for call in redmine.calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["*", "8", 8, "!8", "=8", "", "!* "])
+async def test_subprojects_cannot_be_asked_for(redmine, value):
+    filters = {"contact_company": "Acme", "subproject_id": value}
+
+    result = await list_redmine_issues(project_id=7, filters=filters)
+
+    assert "subproject_id" in _error(result)
+    assert redmine.calls == []
+
+
+@pytest.mark.asyncio
+async def test_subproject_id_is_untouched_without_a_helpdesk_filter(redmine):
+    await list_redmine_issues(project_id=7)
+    await list_redmine_issues(project_id=7, filters={"subproject_id": "*"})
+
+    assert "subproject_id" not in redmine.calls[0]
+    assert redmine.calls[1]["subproject_id"] == "*"
+
+
+@pytest.mark.asyncio
 async def test_no_extra_request_without_a_helpdesk_filter(redmine):
     await list_redmine_issues(filters={"subject": "~printer"})
 

@@ -64,6 +64,11 @@ HELPDESK_FILTER_OTHER_NAME: Dict[str, str] = {
     "customer_company": "contact_company",
 }
 
+# ``subproject_id`` for "this project only". Redmine checks the permission on the
+# project asked for, so in a subproject a filter would match tickets the caller
+# may not read.
+HELPDESK_MAIN_PROJECT_ONLY = "!*"
+
 _NO_SUCH_COMPANY = f"~{uuid4().hex}"
 
 # One value per filter that no ticket has. Sent in place of the caller's own,
