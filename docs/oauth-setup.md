@@ -291,7 +291,9 @@ Notes:
   `view_issues` and `view_helpdesk_tickets`; `set_contact` adds
   `edit_helpdesk_tickets` and `view_contacts`; `create` needs `add_issues`,
   `view_contacts` and `edit_helpdesk_tickets`), since they are only
-  advertised under the flag that also lists the tool.
+  advertised under the flag that also lists the tool. `list_redmine_issues`
+  needs `view_helpdesk_tickets` only for a call with a Helpdesk filter or
+  `include_helpdesk_ticket`.
 - `manage_invoice` and `manage_invoice_payment` sit behind
   `REDMINE_INVOICES_ENABLED`, which advertises `view_invoices` always and, unless
   the server is read-only, `add_invoices`, `edit_invoices`, `delete_invoices` and

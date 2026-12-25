@@ -22,6 +22,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entries exist. An optional `REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID=true`
   flag refuses writes that omit it once an issue has journals
   ([#479](https://github.com/jztan/redmine-mcp-server/issues/479)).
+- With `REDMINE_HELPDESK_TICKETS_ENABLED=true`, `list_redmine_issues` accepts
+  the filters the RedmineUP Helpdesk plugin adds to the issue list:
+  `helpdesk_contact`, `contact_company`, `ticket_source`, `vote`,
+  `ticket_reaction_time`, `ticket_first_response_time` and
+  `ticket_resolve_time`. `customer` and `customer_company`, the names of the
+  first two before Helpdesk 4.3.1, are accepted as aliases. The filters need a
+  `project_id` and search that project only, not its subprojects. They were
+  refused as unregistered keys, so a customer's tickets could not be listed.
+  Redmine ignores these filters, and returns every issue, when the caller lacks
+  `view_helpdesk_tickets` or the project has the Helpdesk module off. The tool
+  detects that and returns an error instead, at the cost of one extra request
+  per Helpdesk filter, or two when it has to try a filter's other name, even if
+  that one is refused as well. With the flag off the keys are still refused
+  ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
+- `list_redmine_issues` takes `include_helpdesk_ticket`, which adds a
+  `helpdesk_ticket` to each issue: the customer contact, source, vote, and the
+  reaction, first response and resolve times in seconds.
+  `manage_helpdesk_ticket(action="get")` reads one ticket at a time. Only
+  issues the caller can see are listed, and in a project where they may not
+  read tickets every issue carries an `error` instead of ticket data. Needs
+  `REDMINE_HELPDESK_TICKETS_ENABLED=true`
+  ([#522](https://github.com/jztan/redmine-mcp-server/issues/522)).
 
 ## [2.27.0] - 2026-12-20
 ### Added
