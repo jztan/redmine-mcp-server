@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `get_redmine_issue` accepts `include_allowed_statuses=true` and returns
+  `allowed_statuses` (`[{"id", "name", "is_closed"}]`), the statuses the
+  workflow lets the current user set on that issue. Until now a caller could
+  only list every status, try one, and find out afterwards that Redmine had
+  discarded it. Needs Redmine 5.0 or later; an older one gives `null`, which is
+  distinct from `[]` (the workflow allows none)
+  ([#520](https://github.com/jztan/redmine-mcp-server/issues/520)).
 
 ## [2.27.0] - 2026-12-20
 ### Added

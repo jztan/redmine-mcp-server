@@ -1166,6 +1166,7 @@ async def get_redmine_issue(
     include_children: bool = False,
     include_journal_values: bool = False,
     fields: Optional[List[str]] = None,
+    include_allowed_statuses: bool = False,
 ) -> Dict[str, Any]:
     """Retrieve a specific Redmine issue by ID. Fetch issue details,
     view a ticket, show a bug report, get issue with comments,
@@ -1234,6 +1235,15 @@ async def get_redmine_issue(
             and ``elided: True``; the current values are on the issue
             itself. Set this only when the *previous* text is the thing
             being asked for.
+        include_allowed_statuses: Whether to include the statuses the
+            workflow lets the current user set on this issue, returned
+            under ``allowed_statuses`` as ``[{"id", "name", "is_closed"},
+            ...]``. Read it before changing ``status_id``. The issue's
+            current status is normally in the list. An empty list means
+            the workflow allows none; ``None`` means Redmine did not
+            report them (before 5.0). It reflects the workflow only: the
+            update still needs permission to edit the issue. Defaults to
+            ``False``.
 
     Returns:
         A dictionary containing issue details, including the standard fields
@@ -1286,6 +1296,8 @@ async def get_redmine_issue(
                 includes.append("relations")
             if include_children:
                 includes.append("children")
+            if include_allowed_statuses:
+                includes.append("allowed_statuses")
 
             if includes:
                 issue = _get_redmine_client().issue.get(
@@ -1363,6 +1375,23 @@ async def get_redmine_issue(
                     }
                     for c in _included_list(issue, "children")
                 ]
+            if include_allowed_statuses:
+                # Not _included_list: it reports a missing key as empty, and
+                # here empty is an answer ("no status is allowed") while a
+                # missing key means a Redmine older than the include.
+                statuses = issue.raw().get("allowed_statuses")
+                result["allowed_statuses"] = (
+                    [
+                        {
+                            "id": s.get("id"),
+                            "name": s.get("name"),
+                            "is_closed": s.get("is_closed"),
+                        }
+                        for s in statuses
+                    ]
+                    if isinstance(statuses, list)
+                    else None
+                )
 
             if _is_tags_enabled():
                 result["tags"] = _issue_tags_to_list(issue)

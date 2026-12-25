@@ -1071,6 +1071,7 @@ Retrieve detailed information about a specific Redmine issue.
 - `include_watchers` (boolean, optional): Include watcher list. Default: `false`
 - `include_relations` (boolean, optional): Include issue relations. Default: `false`. Requires only `view_issues`. Each entry is `{id, issue_id, issue_to_id, relation_type, delay}`.
 - `include_children` (boolean, optional): Include child issues. Default: `false`
+- `include_allowed_statuses` (boolean, optional): Include the statuses the workflow lets the current user set on this issue, under `allowed_statuses` as `[{id, name, is_closed}, ...]`. Default: `false`. Requires only `view_issues`. Needs Redmine 5.0+. The current status is normally in the list. `[]` means the workflow allows none, and `null` means Redmine did not report them (before 5.0). Redmine leaves closed statuses out while the issue is blocked or has open subtasks. The list reflects the workflow only: changing the status still needs permission to edit the issue.
 - `include_journal_values` (boolean, optional): Return the before/after text of field changes in full instead of by length. Default: `false` — see **Journal field changes** below.
 - `fields` (list, optional): Narrow the issue's own keys, with the same meaning `list_redmine_issues` gives it — `null`, `["*"]` and `["all"]` return everything, an unknown name is skipped rather than refused, and naming `custom_fields` or `relations` implies the matching flag. **It does not reach journals, attachments or custom fields**: those `include_*` switches stay independent and all three default to `true`, so `fields=["id", "status"]` alone still returns them. A cheap read is `fields` together with `include_journals=false`, `include_attachments=false` and `include_custom_fields=false`. `description_sha256` comes back either way, so a caller can patch a description it chose not to read.
 
@@ -1172,7 +1173,7 @@ get_redmine_issue(
 **Notes:**
 - User-controlled content (`description`, journal `notes`) is wrapped in `<insecure-content-{boundary}>` boundary tags to prevent prompt injection
 - Journal pagination metadata is only included when `journal_limit` is set
-- Watchers, relations, and children default to `false` for backward compatibility
+- Watchers, relations, children, and allowed statuses default to `false` for backward compatibility
 
 ---
 
