@@ -20,6 +20,11 @@ def _is_delete_disabled() -> bool:
     return _is_true_env("REDMINE_MCP_DISABLE_DELETE", "false")
 
 
+def _is_last_seen_journal_id_required() -> bool:
+    """Check if update_redmine_issue requires last_seen_journal_id (#479)."""
+    return _is_true_env("REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID", "false")
+
+
 def _is_agile_enabled() -> bool:
     """Check if RedmineUP Agile plugin support is enabled."""
     return _is_true_env("REDMINE_AGILE_ENABLED", "false")
