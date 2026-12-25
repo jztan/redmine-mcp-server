@@ -343,12 +343,19 @@ def _ticket_summary(ticket: Dict[str, Any]) -> Dict[str, Any]:
     return {key: None if value == "" else value for key, value in plain.items()}
 
 
-def _may_read_tickets_like(client: Any, issue_id: int) -> bool:
-    """Whether the caller may read tickets in the project of this ticket."""
+def _may_read_tickets_like(client: Any, issue_id: int, is_ticket: bool) -> bool:
+    """Whether the caller may read tickets in the project of this issue.
+
+    The plugin checks the permission before it looks for the ticket, so a plain
+    issue will do: a 404 there means allowed, but not a ticket. For a known
+    ticket a 404 says nothing about the permission, so it counts as denied.
+    """
     try:
         _api_get(f"/helpdesk_tickets/{issue_id}.json", client=client)
-    except (ForbiddenError, ResourceNotFoundError):
+    except ForbiddenError:
         return False
+    except ResourceNotFoundError:
+        return not is_ticket
     return True
 
 
@@ -401,10 +408,11 @@ def add_helpdesk_tickets(
     """Set ``helpdesk_ticket`` on each row of an issue list.
 
     ``issues`` must come from an issue read made as the caller, and ``rows`` are
-    the same issues serialized, in the same order. Only those ids are asked for,
-    and one ticket per project is read on its own to confirm the caller may read
-    tickets there. An issue that is not a ticket gets ``None``, and a ticket the
-    caller may not read gets an ``error``.
+    the same issues serialized, in the same order. Only those ids are asked for.
+    Some Helpdesk versions leave out tickets the caller may not read and others
+    send them, so one issue per project is read on its own to learn whether the
+    caller may read tickets there. If not, every issue of the project gets an
+    ``error``. Elsewhere an issue that is not a ticket gets ``None``.
 
     Returns an error dict when the ticket data cannot be read, else ``None``.
     """
@@ -417,17 +425,20 @@ def add_helpdesk_tickets(
     except _Refusal as refusal:
         return {"error": refusal.message}
 
-    sample_by_project = {i.project.id: i.id for i in issues if i.id in tickets}
+    sample_by_project: Dict[int, int] = {}
+    for issue in issues:
+        if issue.id in tickets or issue.project.id not in sample_by_project:
+            sample_by_project[issue.project.id] = issue.id
     denied = {
         project_id
         for project_id, issue_id in sample_by_project.items()
-        if not _may_read_tickets_like(client, issue_id)
+        if not _may_read_tickets_like(client, issue_id, issue_id in tickets)
     }
     for issue, row in zip(issues, rows):
-        if issue.id not in tickets:
-            row["helpdesk_ticket"] = None
-        elif issue.project.id in denied:
+        if issue.project.id in denied:
             row["helpdesk_ticket"] = dict(_TICKET_NOT_PERMITTED)
+        elif issue.id not in tickets:
+            row["helpdesk_ticket"] = None
         else:
             row["helpdesk_ticket"] = _ticket_summary(tickets[issue.id])
     return None

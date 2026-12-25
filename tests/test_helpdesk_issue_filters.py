@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from redmine_mcp_server import _client, oauth_scopes  # noqa: E402
 from redmine_mcp_server._helpdesk_filters import (  # noqa: E402
+    HELPDESK_FILTER_OTHER_NAME,
     HELPDESK_ISSUE_QUERY_FILTER_NAMES,
     HELPDESK_NO_MATCH_VALUES,
 )
@@ -57,17 +58,19 @@ def _error(result: Any) -> str:
 
 
 ACCEPTED = [
-    ("customer", 12),
+    ("helpdesk_contact", 12),
+    ("helpdesk_contact", "12|15"),
     ("customer", "12|15"),
-    ("customer", "!12"),
-    ("customer", "!*"),
-    ("customer_company", "Acme"),
-    ("customer_company", "=Acme Ltd."),
     ("customer_company", "~acme"),
-    ("customer_company", "!~acme"),
-    ("customer_company", "~O'Neil"),
-    ("customer_company", "Zoë & Co"),
-    ("customer_company", "*"),
+    ("helpdesk_contact", "!12"),
+    ("helpdesk_contact", "!*"),
+    ("contact_company", "Acme"),
+    ("contact_company", "=Acme Ltd."),
+    ("contact_company", "~acme"),
+    ("contact_company", "!~acme"),
+    ("contact_company", "~O'Neil"),
+    ("contact_company", "Zoë & Co"),
+    ("contact_company", "*"),
     ("ticket_source", 0),
     ("ticket_source", "!0"),
     ("vote", "1|2"),
@@ -79,24 +82,26 @@ ACCEPTED = [
 ]
 
 REFUSED = [
-    ("customer", "Acme"),
+    ("helpdesk_contact", "Acme"),
+    ("helpdesk_contact", "12,15"),
     ("customer", "12,15"),
-    ("customer", "12|"),
-    ("customer", "12\n"),
-    ("customer", "٣"),
-    ("customer", "1234567890"),
-    ("customer_company", ""),
-    ("customer_company", "~"),
-    ("customer_company", "= "),
     ("customer_company", "O'Neil"),
-    ("customer_company", "Acme|Other"),
-    ("customer_company", "~Acme|Other"),
-    ("customer_company", "Acme\\"),
-    ("customer_company", "Acme\nLtd"),
-    ("customer_company", "!Acme"),
-    ("customer_company", "^Acme"),
-    ("customer_company", "$Acme"),
-    ("customer_company", "*~Acme"),
+    ("helpdesk_contact", "12|"),
+    ("helpdesk_contact", "12\n"),
+    ("helpdesk_contact", "٣"),
+    ("helpdesk_contact", "1234567890"),
+    ("contact_company", ""),
+    ("contact_company", "~"),
+    ("contact_company", "= "),
+    ("contact_company", "O'Neil"),
+    ("contact_company", "Acme|Other"),
+    ("contact_company", "~Acme|Other"),
+    ("contact_company", "Acme\\"),
+    ("contact_company", "Acme\nLtd"),
+    ("contact_company", "!Acme"),
+    ("contact_company", "^Acme"),
+    ("contact_company", "$Acme"),
+    ("contact_company", "*~Acme"),
     ("ticket_source", "*"),
     ("ticket_source", "email"),
     ("vote", "3"),
@@ -122,28 +127,71 @@ async def test_accepted_value_reaches_redmine_unchanged(redmine, name, value):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name, value", REFUSED)
 async def test_unsupported_value_is_refused_before_any_request(redmine, name, value):
-    assert name in _error(await list_redmine_issues(filters={name: value}))
+    assert name in _error(
+        await list_redmine_issues(project_id=7, filters={name: value})
+    )
     assert redmine.calls == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", sorted(HELPDESK_ISSUE_QUERY_FILTER_NAMES))
 async def test_a_filter_redmine_ignores_is_an_error(redmine, name):
-    redmine.applied.discard(name)
+    names = {name, HELPDESK_FILTER_OTHER_NAME.get(name, name)}
+    redmine.applied -= names
 
     message = _error(await list_redmine_issues(project_id=7, filters={name: "1"}))
 
     assert f"'{name}'" in message
     assert "view_helpdesk_tickets" in message
-    assert len(redmine.calls) == 1
+    assert len(redmine.calls) == len(names)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(HELPDESK_FILTER_OTHER_NAME))
+async def test_either_name_works_on_either_plugin_version(redmine, name):
+    other = HELPDESK_FILTER_OTHER_NAME[name]
+    redmine.applied.discard(name)
+
+    result = await list_redmine_issues(
+        project_id=7, filters={name: "12", "vote": "2"}, fields=["id"]
+    )
+
+    assert [row["id"] for row in result] == [1, 2]
+    request = redmine.calls[-1]
+    assert request[other] == "12" and name not in request
+    assert request["vote"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_both_names_of_one_filter_are_refused(redmine):
+    filters = {"customer": "12", "helpdesk_contact": "15"}
+
+    result = await list_redmine_issues(project_id=7, filters=filters)
+
+    assert "same filter" in _error(result)
+    assert redmine.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(HELPDESK_ISSUE_QUERY_FILTER_NAMES))
+@pytest.mark.parametrize(
+    "arguments, extra",
+    [({}, {}), ({"project_id": " "}, {}), ({"project_id": 7}, {"project_id": ""})],
+)
+async def test_a_project_is_required(redmine, name, arguments, extra):
+    result = await list_redmine_issues(**arguments, filters={name: "1", **extra})
+
+    assert "project_id" in _error(result)
+    assert redmine.calls == []
 
 
 @pytest.mark.asyncio
 async def test_each_helpdesk_filter_is_checked_on_its_own(redmine):
     redmine.applied.discard("vote")
-    filters = {"customer_company": "Acme", "vote": "2"}
+    filters = {"contact_company": "Acme", "vote": "2"}
+    result = await list_redmine_issues(project_id=7, filters=filters)
 
-    assert "'vote'" in _error(await list_redmine_issues(filters=filters))
+    assert "'vote'" in _error(result)
 
 
 @pytest.mark.asyncio
@@ -155,7 +203,7 @@ async def test_the_check_keeps_the_rest_of_the_request(redmine):
         offset=100,
         sort="id:desc",
         include_relations=True,
-        filters={"customer_company": "Acme", "created_on": ">=2026-01-01"},
+        filters={"contact_company": "Acme", "created_on": ">=2026-01-01"},
     )
 
     check = redmine.calls[0]
@@ -167,9 +215,10 @@ async def test_the_check_keeps_the_rest_of_the_request(redmine):
 
 
 @pytest.mark.asyncio
-async def test_a_project_in_filters_scopes_the_check(redmine):
+@pytest.mark.parametrize("arguments", [{"project_id": 7}, {}])
+async def test_a_project_in_filters_scopes_the_check(redmine, arguments):
     """``filters`` overrides the named parameter, for the check as well."""
-    await list_redmine_issues(project_id=7, filters={"project_id": 8, "vote": "2"})
+    await list_redmine_issues(**arguments, filters={"project_id": 8, "vote": "2"})
 
     assert [call["project_id"] for call in redmine.calls] == [8, 8]
 
@@ -226,3 +275,19 @@ def test_an_extension_filter_of_the_same_name_is_not_a_helpdesk_filter(monkeypat
     )
 
     assert _required({"filters": {"customer": "1"}}) == {"view_issues"}
+
+
+@pytest.mark.asyncio
+async def test_an_extension_filter_is_never_used_as_the_other_name(
+    redmine, monkeypatch
+):
+    monkeypatch.setattr(
+        "redmine_mcp_server.tools.issues.extension_issue_query_filters",
+        lambda: {"customer": {}},
+    )
+    redmine.applied.discard("helpdesk_contact")
+
+    result = await list_redmine_issues(project_id=7, filters={"helpdesk_contact": "12"})
+
+    assert "'helpdesk_contact'" in _error(result)
+    assert all("customer" not in call for call in redmine.calls)

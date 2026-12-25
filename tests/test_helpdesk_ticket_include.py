@@ -1,7 +1,7 @@
 """``include_helpdesk_ticket`` on ``list_redmine_issues``.
 
-Ticket data is returned only for issues the caller can see, in projects where
-they may read tickets.
+Only issues the caller can see are listed. In a project where they may not read
+tickets, every issue carries an error instead of ticket data.
 """
 
 import os
@@ -43,6 +43,8 @@ class _Redmine:
         self.issues = {1: 7, 2: 7}  # issue id -> project id
         self.tickets = {1: _ticket(1)}
         self.denied_projects: set = set()
+        self.index_hides_denied = False
+        self.missing: set = set()
         self.index_error: Any = None
         self.extra_rows: List[Dict[str, Any]] = []
         self.calls: List[tuple] = []
@@ -62,6 +64,8 @@ class _Redmine:
             if self.index_error:
                 raise self.index_error
             ids = [int(i) for i in params["issue_id"].split(",")]
+            if self.index_hides_denied:
+                ids = [i for i in ids if self.issues[i] not in self.denied_projects]
             found = [self.tickets[i] for i in ids if i in self.tickets]
             found += self.extra_rows
             size = params.get("limit", 25)
@@ -69,6 +73,8 @@ class _Redmine:
         issue_id = int(re.fullmatch(r"/helpdesk_tickets/(\d+)\.json", path)[1])
         if self.issues[issue_id] in self.denied_projects:
             raise ForbiddenError
+        if issue_id not in self.tickets or issue_id in self.missing:
+            raise ResourceNotFoundError
         return {"helpdesk_ticket": self.tickets[issue_id]}
 
     def paths(self, prefix: str) -> List[str]:
@@ -128,17 +134,30 @@ async def test_naming_the_field_is_the_same_as_the_flag(redmine):
 
 
 @pytest.mark.asyncio
-async def test_project_without_the_permission(redmine):
-    """A ticket there says so; a plain issue is null, as in any project."""
+@pytest.mark.parametrize("index_hides_denied", [False, True])
+async def test_project_without_the_permission(redmine, index_hides_denied):
+    """Every issue there says so, whether or not Redmine lists its tickets."""
     redmine.issues.update({3: 8, 4: 8})
     redmine.tickets[3] = _ticket(3)
     redmine.denied_projects = {8}
+    redmine.index_hides_denied = index_hides_denied
 
     rows = {r["id"]: r for r in await list_redmine_issues(include_helpdesk_ticket=True)}
 
     assert rows[1]["helpdesk_ticket"]["first_response_time"] == 3600
+    assert rows[2]["helpdesk_ticket"] is None
     assert set(rows[3]["helpdesk_ticket"]) == {"error"}
-    assert rows[4]["helpdesk_ticket"] is None
+    assert set(rows[4]["helpdesk_ticket"]) == {"error"}
+    assert len(redmine.paths("/helpdesk_tickets/")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_listed_ticket_that_cannot_be_read_is_not_returned(redmine):
+    redmine.missing = {1}
+
+    rows = await list_redmine_issues(include_helpdesk_ticket=True)
+
+    assert all(set(row["helpdesk_ticket"]) == {"error"} for row in rows)
 
 
 @pytest.mark.asyncio

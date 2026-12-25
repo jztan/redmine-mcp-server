@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Tuple, Union
 
 from pydantic import Field
 from redminelib.exceptions import (
@@ -49,6 +49,7 @@ from .._extension_registry import (
     extension_issue_query_filters,
 )
 from .._helpdesk_filters import (
+    HELPDESK_FILTER_OTHER_NAME,
     HELPDESK_ISSUE_QUERY_FILTER_NAMES,
     HELPDESK_NO_MATCH_VALUES,
     helpdesk_filters_in,
@@ -421,22 +422,41 @@ def _reject_issue_filters(filters: Any) -> Optional[str]:
     return reject_helpdesk_filter_values({k: filters[k] for k in helpdesk})
 
 
-def _ignored_helpdesk_filter(client: Any, filters: Dict[str, Any]) -> Optional[str]:
-    """Return the first Helpdesk filter Redmine would ignore for this request.
+def _redmine_applies(client: Any, filters: Dict[str, Any], name: str) -> bool:
+    """Whether Redmine applies the Helpdesk filter ``name`` to this request.
 
     Redmine drops a filter the plugin did not register for the caller and
-    answers with every issue. So the same request is sent once per Helpdesk
-    filter with a value no ticket has: any row back means the filter was
-    dropped. Everything else in the request is kept, because the plugin decides
-    per project. An empty answer is safe either way, since the caller's own
-    request then has nothing to return beyond what the filter matches.
+    answers with every issue. So the same request is sent with a value no ticket
+    has: any row back means the filter was dropped. Everything else in the
+    request is kept, because the plugin decides per project. An empty answer is
+    safe either way, since the caller's own request then has nothing to return
+    beyond what the filter matches.
+    """
+    probe = {k: v for k, v in filters.items() if k not in ("include", "sort")}
+    probe.update({name: HELPDESK_NO_MATCH_VALUES[name], "limit": 1, "offset": 0})
+    return not list(client.issue.filter(**probe))
+
+
+def _apply_helpdesk_filters(
+    client: Any, filters: Dict[str, Any]
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Name each Helpdesk filter as this server does.
+
+    Returns the filters to send, and the first Helpdesk filter that Redmine
+    would ignore under either of its names.
     """
     for name in helpdesk_filters_in(filters):
-        probe = {k: v for k, v in filters.items() if k not in ("include", "sort")}
-        probe.update({name: HELPDESK_NO_MATCH_VALUES[name], "limit": 1, "offset": 0})
-        if list(client.issue.filter(**probe)):
-            return name
-    return None
+        if _redmine_applies(client, filters, name):
+            continue
+        other = HELPDESK_FILTER_OTHER_NAME.get(name)
+        # An extension may have registered the other name for its own filter.
+        if other is None or other in extension_issue_query_filters():
+            return filters, name
+        renamed = {(other if k == name else k): v for k, v in filters.items()}
+        if not _redmine_applies(client, renamed, other):
+            return filters, name
+        filters = renamed
+    return filters, None
 
 
 # Batch size for /issues.json hydration. The Redmine `issue_id=` filter
@@ -1548,27 +1568,28 @@ async def list_redmine_issues(
             ``list_redmine_queries``), plus ``tags`` when
             ``REDMINE_TAGS_ENABLED=true`` (``{"tags": "Backend|Urgent"}`` is
             either tag, ``"!*"`` is untagged), plus the Helpdesk filters when
-            ``REDMINE_HELPDESK_TICKETS_ENABLED=true``: ``customer_company``
-            (``"Acme"`` exact, ``"~Acme"`` contains), ``customer`` (contact
-            id), ``ticket_source``, ``vote``, and ``ticket_reaction_time``,
+            ``REDMINE_HELPDESK_TICKETS_ENABLED=true``: ``contact_company``
+            (``"Acme"`` exact, ``"~Acme"`` contains), ``helpdesk_contact``
+            (contact id), ``ticket_source``, ``vote``, and ``ticket_reaction_time``,
             ``ticket_first_response_time`` and ``ticket_resolve_time`` in
-            minutes (``">=60"``). A Helpdesk filter Redmine would ignore is an
-            error, at the cost of one extra request per Helpdesk filter. Any
-            other key is refused, naming what it objected to. Each value is one
-            scalar -- a string, number, date or datetime, never a list, a dict,
-            ``None`` or a ``bool`` (write a yes/no filter as ``"1"``);
-            ``include`` is the exception, taking a list. ``limit`` and
-            ``offset`` may be passed here too -- some clients wrap every
-            parameter into ``filters`` -- and are moved onto the named
-            parameters so their bounds apply, rather than overriding them.
+            minutes (``">=60"``). They need a ``project_id``. A Helpdesk
+            filter Redmine would ignore is an error, at the cost of one or two
+            extra requests per Helpdesk filter. Any other key is refused,
+            naming what it objected to. Each value is one scalar -- a string,
+            number, date or datetime, never a list, a dict, ``None`` or a
+            ``bool`` (write a yes/no filter as ``"1"``); ``include`` is the
+            exception, taking a list. ``limit`` and ``offset`` may be passed
+            here too -- some clients wrap every parameter into ``filters`` --
+            and are moved onto the named parameters so their bounds apply,
+            rather than overriding them.
         include_helpdesk_ticket: Add ``helpdesk_ticket`` to each issue
             (default: False): the customer ``contact``, ``source``, ``vote``,
             dates, and ``reaction_time``, ``first_response_time`` and
             ``resolve_time`` in seconds, null until the plugin computes them.
             It is null for an issue that is not a ticket, and an ``error`` for
-            a ticket the caller may not read. Needs
-            ``REDMINE_HELPDESK_TICKETS_ENABLED=true``. Costs one request per
-            100 issues plus one per project that has tickets among them.
+            every issue of a project where the caller may not read tickets.
+            Needs ``REDMINE_HELPDESK_TICKETS_ENABLED=true``. Costs one request
+            per 100 issues plus one per project among them.
 
     Returns:
         List[Dict] (default) or Dict with 'issues' and 'pagination' keys.
@@ -1613,6 +1634,18 @@ async def list_redmine_issues(
     filters_error = _reject_issue_filters(filters)
     if filters_error:
         return {"error": filters_error}
+    helpdesk_filters = helpdesk_filters_in(filters or {})
+    if helpdesk_filters:
+        # ``filters`` overrides the named parameter.
+        scope = filters.get("project_id", project_id)
+        if scope is None or not str(scope).strip():
+            return {
+                "error": (
+                    f"filters['{helpdesk_filters[0]}'] needs a project_id: across "
+                    "projects, Redmine also matches tickets in projects where you "
+                    "may not read tickets."
+                )
+            }
     want_helpdesk_ticket = wants_helpdesk_ticket(include_helpdesk_ticket, fields)
     if want_helpdesk_ticket and not _is_helpdesk_tickets_enabled():
         return dict(_HELPDESK_TICKETS_DISABLED_ERROR)
@@ -1745,7 +1778,7 @@ async def list_redmine_issues(
             # One client for the whole call: in the per-user modes each new one
             # opens its own connection.
             client = _get_redmine_client()
-            ignored = _ignored_helpdesk_filter(client, filters)
+            filters, ignored = _apply_helpdesk_filters(client, filters)
             if ignored:
                 return {
                     "error": (

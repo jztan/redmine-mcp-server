@@ -1275,14 +1275,16 @@ list_redmine_issues(
 
 | Key | Matches | Values |
 | --- | --- | --- |
-| `customer_company` | the customer's company, ignoring case | `"Acme"` (exact), `"~Acme"` (contains), `"!~Acme"`, `"*"`, `"!*"` |
-| `customer` | the customer's contact id | `12`, `"12\|15"`, `"!12"`, `"*"`, `"!*"` |
+| `contact_company` | the customer's company, ignoring case | `"Acme"` (exact), `"~Acme"` (contains), `"!~Acme"`, `"*"`, `"!*"` |
+| `helpdesk_contact` | the customer's contact id | `12`, `"12\|15"`, `"!12"`, `"*"`, `"!*"` |
 | `ticket_source` | 0 email, 1 web, 2 phone | `0`, `"0\|1"`, `"!0"` |
 | `vote` | 0 not good, 1 just OK, 2 awesome | `2`, `"1\|2"`, `"!0"`, `"*"`, `"!*"` |
 | `ticket_reaction_time`, `ticket_first_response_time`, `ticket_resolve_time` | the ticket metric, in **minutes** | `60`, `">=60"`, `"<=60"`, `"><30\|90"`, `"*"`, `"!*"` |
 
+- They need a `project_id`. Redmine checks the permission on that project only, so when it also lists subprojects, a filter matches tickets there even if the caller may not read them.
+- `customer_company` and `customer`, the names of the first two before Helpdesk 4.3.1, are accepted as aliases. Either name works on either version.
 - Any other form is refused before a request is sent. A company name with an apostrophe needs the `~` form. In a company name the plugin reads `%` and `_` as wildcards.
-- Redmine ignores a Helpdesk filter, and returns every issue, unless the caller has `view_helpdesk_tickets` and the Helpdesk module is on where the query runs. The tool checks this with one extra request per Helpdesk filter and returns an error instead of the unfiltered list.
+- Redmine ignores a Helpdesk filter, and returns every issue, unless the caller has `view_helpdesk_tickets` and the Helpdesk module is on where the query runs. The tool checks this with one extra request per Helpdesk filter, or two when the server knows the filter by its other name, and returns an error instead of the unfiltered list.
 - They cannot be combined with `query_id`: Redmine runs the saved query and ignores the other filters.
 - Closed tickets need `status_id="*"`, as for any other issue.
 
@@ -1290,7 +1292,7 @@ list_redmine_issues(
 list_redmine_issues(
     project_id="support",
     status_id="*",
-    filters={"customer_company": "Acme", "created_on": "><2026-01-01|2026-03-31"},
+    filters={"contact_company": "Acme", "created_on": "><2026-01-01|2026-03-31"},
 )
 ```
 
@@ -1298,9 +1300,9 @@ list_redmine_issues(
 
 - For a ticket, `{contact: {id, name}, source, ticket_date, reaction_time, first_response_time, resolve_time, last_agent_response_at, last_customer_response_at, vote}`. The three times are in **seconds** (the filters above take minutes) and are `null` until the plugin computes them.
 - `null` for an issue that is not a Helpdesk ticket.
-- `{error}` for a ticket the caller may not read, because their role lacks `view_helpdesk_tickets` in its project. Leave these out of a count or an average instead of reading them as `null`.
+- `{error}` for every issue, ticket or not, of a project where the caller may not read tickets: their role lacks `view_helpdesk_tickets` there, or the Helpdesk module is off. Leave these out of a count or an average instead of reading them as `null`.
 
-It costs one request per 100 issues, plus one per project that has tickets among them. The message body and email addresses are left out; `manage_helpdesk_ticket(action="get")` returns them for one ticket.
+It costs one request per 100 issues, plus one per project among them. The message body and email addresses are left out; `manage_helpdesk_ticket(action="get")` returns them for one ticket.
 
 ```python
 list_redmine_issues(
@@ -1308,7 +1310,7 @@ list_redmine_issues(
     status_id="*",
     limit=100,
     fields=["id", "subject", "helpdesk_ticket"],
-    filters={"customer_company": "Acme"},
+    filters={"contact_company": "Acme"},
 )
 ```
 
