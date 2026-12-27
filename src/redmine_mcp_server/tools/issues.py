@@ -615,6 +615,53 @@ def _hydrate_search_results(search_results: List[Any]) -> List[Any]:
     return rows
 
 
+def _add_parent_details(
+    client: Any, issues: List[Any], rows: List[Dict[str, Any]]
+) -> None:
+    """Set ``parent`` on each row to its id, subject and tracker, or ``None``.
+
+    ``rows`` are ``issues`` serialized, in the same order. The parent ids come
+    from ``issues``, since a narrowed ``fields`` may have left ``parent`` off
+    the row. Parents that are not among ``issues`` are looked up in batches. One
+    Redmine does not return keeps a null subject and tracker, and so does one
+    whose lookup failed, which also gets an ``error``.
+    """
+    # Only `.id` is read: Redmine sends nothing else for a parent.
+    parents = [getattr(issue, "parent", None) for issue in issues]
+    parent_ids = [None if parent is None else parent.id for parent in parents]
+    known = {issue.id: issue for issue in issues}
+    wanted = [i for i in dict.fromkeys(parent_ids) if i is not None and i not in known]
+    failed: Set[int] = set()
+    for start in range(0, len(wanted), _HYDRATION_BATCH_SIZE):
+        batch = wanted[start : start + _HYDRATION_BATCH_SIZE]
+        try:
+            # status_id="*" finds closed parents too. Without a limit
+            # python-redmine reads every page, which on a Redmine that ignored
+            # issue_id would be the whole tracker.
+            page = client.issue.filter(
+                issue_id=",".join(str(x) for x in batch),
+                status_id="*",
+                limit=_HYDRATION_BATCH_SIZE,
+            )
+            known.update({row.id: row for row in page if row.id in batch})
+        except Exception as e:
+            logging.warning(f"Failed to look up {len(batch)} parent issues: {e}")
+            failed.update(batch)
+
+    for parent_id, row in zip(parent_ids, rows):
+        if parent_id is None:
+            row["parent"] = None
+            continue
+        parent = known.get(parent_id)
+        row["parent"] = {
+            "id": parent_id,
+            "subject": getattr(parent, "subject", None),
+            "tracker": _named_ref(getattr(parent, "tracker", None)),
+        }
+        if parent_id in failed:
+            row["parent"]["error"] = "Could not look up the parent issue."
+
+
 # Top-level keys of an issue payload that `_issue_to_dict` serializes itself.
 # Anything else Redmine sends at the top level is passed through under
 # `unmapped_fields`.
@@ -1547,6 +1594,7 @@ async def get_redmine_issue(
     include_journal_values: bool = False,
     fields: Optional[List[str]] = None,
     include_allowed_statuses: bool = False,
+    include_parent: bool = False,
 ) -> Dict[str, Any]:
     """Retrieve a specific Redmine issue by ID. Fetch issue details,
     view a ticket, show a bug report, get issue with comments,
@@ -1599,6 +1647,8 @@ async def get_redmine_issue(
             ``["all"]`` return everything, and a name the serializer does
             not know is skipped rather than refused. Naming
             ``custom_fields`` or ``relations`` implies the matching flag.
+            Naming ``parent`` does not imply ``include_parent``: it returns
+            the parent's id only.
             **This does not reach the journals, attachments or custom
             fields**, whose ``include_*`` switches stay independent and all
             three default to ``True`` -- so ``fields=["id", "status"]`` on
@@ -1627,6 +1677,12 @@ async def get_redmine_issue(
             report them (before 5.0). It reflects the workflow only: the
             update still needs permission to edit the issue. Defaults to
             ``False``.
+        include_parent: Whether to return ``parent`` as ``{"id", "subject",
+            "tracker"}`` instead of the id only. ``subject`` and ``tracker``
+            are ``None`` when Redmine does not return the parent, usually
+            because the caller may not see it. If the lookup fails they are
+            ``None`` too and ``parent`` carries an ``error``. Costs one extra
+            request when the issue has a parent. Defaults to ``False``.
 
     Returns:
         A dictionary containing issue details, including the standard fields
@@ -1682,12 +1738,11 @@ async def get_redmine_issue(
             if include_allowed_statuses:
                 includes.append("allowed_statuses")
 
+            client = _get_redmine_client()
             if includes:
-                issue = _get_redmine_client().issue.get(
-                    issue_id, include=",".join(includes)
-                )
+                issue = client.issue.get(issue_id, include=",".join(includes))
             else:
-                issue = _get_redmine_client().issue.get(issue_id)
+                issue = client.issue.get(issue_id)
 
             # Same field selection `list_redmine_issues` has, through the
             # same helper, so the two read tools narrow identically: `None`,
@@ -1759,6 +1814,8 @@ async def get_redmine_issue(
                     }
                     for c in _included_list(issue, "children")
                 ]
+            if include_parent:
+                _add_parent_details(client, [issue], [result])
             if include_allowed_statuses:
                 # Not _included_list: it reports a missing key as empty, and
                 # here empty is an answer ("no status is allowed") while a
@@ -1810,6 +1867,7 @@ async def list_redmine_issues(
     fields: Optional[List[str]] = None,
     filters: Optional[Dict[str, Any]] = None,
     include_helpdesk_ticket: bool = False,
+    include_parent: bool = False,
 ) -> Union[List[Dict[str, Any]], Dict[str, Any]]:
     """List Redmine issues with flexible filtering and pagination support.
 
@@ -1873,7 +1931,8 @@ async def list_redmine_issues(
             matching flag, including asking Redmine for the data. ``["*"]`` or
             ``["all"]``, on their own, select every field except those three,
             which need their flag -- naming one alongside ``["*"]`` narrows the
-            result to just it.
+            result to just it. Naming ``parent`` does not imply
+            ``include_parent``: it returns the parent's id only.
         filters: Redmine query filters, for what this signature does not name
             -- ``{"cf_42": "value"}`` for a custom field above all -- and for
             forms the named parameters above cannot express. It is merged
@@ -1917,6 +1976,13 @@ async def list_redmine_issues(
             every issue of a project where the caller may not read tickets.
             Needs ``REDMINE_HELPDESK_TICKETS_ENABLED=true``. Costs one request
             per 100 issues plus one per project among them.
+        include_parent: Return each issue's ``parent`` as ``{"id", "subject",
+            "tracker"}`` instead of the id only (default: False). ``subject``
+            and ``tracker`` are null when Redmine does not return the parent,
+            usually because the caller may not see it. If the lookup fails they
+            are null too and that ``parent`` carries an ``error``; the issues
+            are still returned. Costs one request per 100 distinct parents that
+            are not already in the result, so none if no issue has a parent.
 
     Returns:
         List[Dict] (default) or Dict with 'issues' and 'pagination' keys.
@@ -2157,6 +2223,9 @@ async def list_redmine_issues(
                 error = add_helpdesk_tickets(client, issues_list, result_issues)
                 if error:
                     return error
+
+            if include_parent:
+                _add_parent_details(client, issues_list, result_issues)
 
             # Handle metadata response format
             if include_pagination_info:
