@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a login, which could use up the server's memory. Bodies over 4 MiB
   now get a 413 (GHSA-qj57-rjw3-rgx3)
   ([#528](https://github.com/jztan/redmine-mcp-server/issues/528)).
+- The Docker image installs the dependency versions in `uv.lock`, the ones CI
+  tests. It used to install the newest versions available when it was built
+  ([#530](https://github.com/jztan/redmine-mcp-server/issues/530)).
 
 ### Contributors
 - @mmahmed, added parent details to `list_redmine_issues` and
