@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `fields` still returns the id only
   ([#524](https://github.com/jztan/redmine-mcp-server/issues/524)).
 
+### Fixed
+- Require fastmcp 4.2.11 or newer. In `oauth-proxy` and `api-key-login` modes,
+  earlier versions accepted a request body of any size on some OAuth routes,
+  without a login, which could use up the server's memory. Bodies over 4 MiB
+  now get a 413 (GHSA-qj57-rjw3-rgx3)
+  ([#528](https://github.com/jztan/redmine-mcp-server/issues/528)).
+
 ### Contributors
 - @mmahmed, added parent details to `list_redmine_issues` and
   `get_redmine_issue`
