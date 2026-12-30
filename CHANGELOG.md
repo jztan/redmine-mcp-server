@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `list_redmine_issues` and `get_redmine_issue` take `include_parent`, which
+  returns `parent` as `{"id", "subject", "tracker"}`, the shape
+  `include_children` uses. Redmine sends a parent as an id only, so naming the
+  parents of a list took separate calls. `subject` and `tracker` are `null`
+  when Redmine does not return the parent, usually because the caller may not
+  see it. If the lookup fails, the issues are still returned and each affected
+  `parent` also carries an `error`. Costs one request per 100 distinct parents
+  that are not already in the result. Off by default, and naming `parent`
+  in `fields` still returns the id only
+  ([#524](https://github.com/jztan/redmine-mcp-server/issues/524)).
 
 ## [2.28.0] - 2026-12-26
 ### Added

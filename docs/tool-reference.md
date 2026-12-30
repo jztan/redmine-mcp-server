@@ -1072,9 +1072,10 @@ Retrieve detailed information about a specific Redmine issue.
 - `include_watchers` (boolean, optional): Include watcher list. Default: `false`
 - `include_relations` (boolean, optional): Include issue relations. Default: `false`. Requires only `view_issues`. Each entry is `{id, issue_id, issue_to_id, relation_type, delay}`.
 - `include_children` (boolean, optional): Include child issues. Default: `false`
+- `include_parent` (boolean, optional): Return `parent` as `{id, subject, tracker}`, the shape `include_children` uses, instead of `{id}`. Default: `false`. See **Parent details** under `list_redmine_issues` for the `null` and `error` cases.
 - `include_allowed_statuses` (boolean, optional): Include the statuses the workflow lets the current user set on this issue, under `allowed_statuses` as `[{id, name, is_closed}, ...]`. Default: `false`. Requires only `view_issues`. Needs Redmine 5.0+. The current status is normally in the list. `[]` means the workflow allows none, and `null` means Redmine did not report them (before 5.0). Redmine leaves closed statuses out while the issue is blocked or has open subtasks. The list reflects the workflow only: changing the status still needs permission to edit the issue.
 - `include_journal_values` (boolean, optional): Return the before/after text of field changes in full instead of by length. Default: `false` — see **Journal field changes** below.
-- `fields` (list, optional): Narrow the issue's own keys, with the same meaning `list_redmine_issues` gives it — `null`, `["*"]` and `["all"]` return everything, an unknown name is skipped rather than refused, and naming `custom_fields` or `relations` implies the matching flag. **It does not reach journals, attachments or custom fields**: those `include_*` switches stay independent and all three default to `true`, so `fields=["id", "status"]` alone still returns them. A cheap read is `fields` together with `include_journals=false`, `include_attachments=false` and `include_custom_fields=false`. `description_sha256` comes back either way, so a caller can patch a description it chose not to read.
+- `fields` (list, optional): Narrow the issue's own keys, with the same meaning `list_redmine_issues` gives it — `null`, `["*"]` and `["all"]` return everything, an unknown name is skipped rather than refused, and naming `custom_fields` or `relations` implies the matching flag. Naming `parent` does not imply `include_parent`: it returns the parent's id only. **It does not reach journals, attachments or custom fields**: those `include_*` switches stay independent and all three default to `true`, so `fields=["id", "status"]` alone still returns them. A cheap read is `fields` together with `include_journals=false`, `include_attachments=false` and `include_custom_fields=false`. `description_sha256` comes back either way, so a caller can patch a description it chose not to read.
 
 
 **Returns:** Issue dictionary with details, journals, and attachments, plus `description_sha256` — the digest of the raw description, for `update_redmine_issue`'s `description_expected_sha256`. When `include_journals` is `true`, also includes `newest_journal_id` (or `null` if the issue has no journals) for `update_redmine_issue`'s `last_seen_journal_id`; pass `journal_limit=1, journal_order="desc"` when only that id is needed. It is omitted when `include_journals=false` so lean reads do not fetch the full journal history. Standard fields include `category`, `fixed_version` (target version), and `parent` (each `{id, ...}` or `None`), plus `start_date`, `due_date`, `closed_on` (ISO-8601 or `None`), `done_ratio`, `estimated_hours`, `spent_hours`, `total_estimated_hours`, `total_spent_hours` (the last two include subtasks), and `is_private`. Each is `None` when not set on the issue. When `REDMINE_AGILE_ENABLED=true`, also includes `story_points`, `agile_sprint_id`, and `agile_position` from the RedmineUP Agile plugin. Top-level keys the standard Redmine API does not define (added by a distribution or plugin, e.g. Easy Redmine's `easy_sprint` and `easy_story_points`) are passed through under `unmapped_fields`; the key is omitted when there are none. Null values are dropped, every string inside is wrapped in the same `<insecure-content-...>` boundary tags as `description` (nested ones included), and a value longer than 1000 characters once wrapped and serialized is skipped -- the cap is measured after wrapping because that is the size that reaches the client. The cap is a size rule, not a name list, so plugin rendering data such as Easy Redmine's `css_classes` still comes through when it is short enough.
@@ -1154,27 +1155,29 @@ get_redmine_issue(123, journal_limit=5, journal_offset=10)
 # }
 ```
 
-**Include watchers, relations, and children:**
+**Include watchers, relations, children, and the parent's details:**
 ```python
 get_redmine_issue(
     123,
     include_watchers=True,
     include_relations=True,
-    include_children=True
+    include_children=True,
+    include_parent=True
 )
 # Returns:
 # {
 #   ...
 #   "watchers": [{"id": 10, "name": "Alice"}, {"id": 11, "name": "Bob"}],
 #   "relations": [{"id": 5, "issue_id": 123, "issue_to_id": 456, "relation_type": "relates"}],
-#   "children": [{"id": 200, "subject": "Sub-task", "tracker": {"id": 1, "name": "Bug"}}]
+#   "children": [{"id": 200, "subject": "Sub-task", "tracker": {"id": 1, "name": "Bug"}}],
+#   "parent": {"id": 100, "subject": "Upgrade the portal", "tracker": {"id": 2, "name": "Feature"}}
 # }
 ```
 
 **Notes:**
 - User-controlled content (`description`, journal `notes`) is wrapped in `<insecure-content-{boundary}>` boundary tags to prevent prompt injection
 - Journal pagination metadata is only included when `journal_limit` is set
-- Watchers, relations, children, and allowed statuses default to `false` for backward compatibility
+- Watchers, relations, children, allowed statuses, and parent details default to `false` for backward compatibility
 
 ---
 
@@ -1198,11 +1201,13 @@ A call with no filter returns the open issues of every project the caller can se
 - `include_custom_fields` (boolean, optional): Add `custom_fields` to each issue. Default: `false` — unlike `get_redmine_issue`, which defaults to `true`, because a list page multiplies the payload
 - `include_relations` (boolean, optional): Add `relations` to each issue. Default: `false`. Each entry is `{id, issue_id, issue_to_id, relation_type, delay}`
 - `include_helpdesk_ticket` (boolean, optional): Add `helpdesk_ticket` to each issue. Default: `false`. Needs `REDMINE_HELPDESK_TICKETS_ENABLED=true`; see **Helpdesk ticket data** below
+- `include_parent` (boolean, optional): Return each issue's `parent` as `{id, subject, tracker}` instead of `{id}`. Default: `false`. See **Parent details** below
 - `filters` (object, optional): Redmine query filters, for what the signature above does not name and for forms the named parameters cannot express. Merged *after* them, so a key here overrides the parameter of the same name -- which is the point: Redmine carries a filter's operator inside its value, and the typed parameters cannot. An operator is a prefix and alternatives join with `|`, so `{"tracker_id": "56|57"}` is either tracker, `{"assigned_to_id": "!*"}` is unassigned, `"*"` is assigned to anyone, `{"priority_id": "!4"}` is "not 4". The operator sets a filter's type accepts are Redmine's own (`app/models/issue_query.rb`): `tracker_id` and `priority_id` are `:list_with_history`, `assigned_to_id` is `:list_optional_with_history`, which is what adds `*` and `!*`. An operator the type does not accept is read as a literal value rather than erroring, and a filter Redmine cannot read at all answers 200 with the collection unnarrowed -- so check a narrowed read against what was asked for. A `cf_<id>` must be an *issue* custom field, visible to the caller, with "Used as a filter" on; without that flag it is discarded silently and the response is a plausible superset. That flag is hand-toggled by an administrator and can be cleared again, so a filter that worked yesterday can widen silently today. **Accepted keys:** the filters `IssueQuery` registers (`status_id`, `tracker_id`, `priority_id`, `project_id`, `subproject_id`, `category_id`, `fixed_version_id`, `assigned_to_id`, `author_id`, `watcher_id`, `parent_id`, `child_id`, `issue_id`, `subject`, `description`, `notes`, `any_searchable`, `start_date`, `due_date`, `created_on`, `updated_on`, `closed_on`, `done_ratio`, `estimated_hours`, `spent_time`, `is_private`, `attachment`, `attachment_description`, `updated_by`, `last_updated_by`, `member_of_group`, `assigned_to_role`, `author.group`, `author.role`, `project.status`, `fixed_version.status`, `fixed_version.due_date`, and the relation names `relates`, `duplicates`, `duplicated`, `blocks`, `blocked`, `precedes`, `follows`, `copied_to`, `copied_from`), plus `cf_<id>` with its chained spellings (`cf_<id>.cf_<id>`, `cf_<id>.due_date`, `cf_<id>.status`) and the association spellings `project.cf_<id>`, `author.cf_<id>`, `assigned_to.cf_<id>` and `fixed_version.cf_<id>`. `query_id` (a saved query's id from `list_redmine_queries`), `include` and `sort` are accepted as request parameters; `limit` and `offset` are moved onto the named parameters and bounded there. Any other key is refused with an error naming that set, because a key Redmine would not read as a filter can still be read by another layer of the request (`key` is taken as the API key ahead of the header, and `uploads` is decoded by python-redmine as files to read and upload before the list request). **Accepted values:** each value is a single scalar (string, integer, float, `date` or `datetime`); lists, dicts, `None` and `bool` are refused. Write a yes/no filter as `"1"` or `"0"`. `include` may still be a list
 - `fields` (array of strings, optional): List of field names to include in results. Default: all fields
   - Available fields: `id`, `subject`, `description`, `project`, `status`, `priority`, `tracker`, `author`, `assigned_to`, `category`, `fixed_version`, `parent`, `start_date`, `due_date`, `done_ratio`, `estimated_hours`, `spent_hours`, `total_estimated_hours`, `total_spent_hours`, `is_private`, `closed_on`, `created_on`, `updated_on`, `custom_fields`, `relations`, `unmapped_fields` — `tracker` is returned by default. `unmapped_fields` holds the top-level keys the standard Redmine API does not define (distribution or plugin additions such as Easy Redmine's `easy_sprint`), and is skipped when there are none
   - Special values: `["*"]` or `["all"]`, on their own, select every field except `custom_fields` and `relations`. Those two need their flag — naming one alongside `["*"]` narrows the result to just it, rather than adding it to the full set
   - Naming `custom_fields` or `relations` in a normal field list does the same as the matching flag. For `relations` that includes adding the include to the request, so the key cannot come back empty just because the flag was not also set. Setting a flag also adds its key to a narrowed `fields` list rather than dropping it.
+  - Naming `parent` does not imply `include_parent`: it returns the parent's id only.
 
 **Returns:** List of issue dictionaries, or structured response with pagination metadata
 
@@ -1313,6 +1318,24 @@ list_redmine_issues(
     fields=["id", "subject", "helpdesk_ticket"],
     filters={"contact_company": "Acme"},
 )
+```
+
+**Parent details:** Redmine sends a parent as an id only. With `include_parent=True` on `list_redmine_issues` or `get_redmine_issue`, the tool looks the parents up, closed ones included, and `parent` is one of:
+
+- `{id, subject, tracker: {id, name}}` for a parent Redmine returned.
+- `{id, subject: null, tracker: null}` when Redmine did not return it, usually because the caller may not see that issue.
+- `{id, subject: null, tracker: null, error}` when the lookup request failed. The issues themselves are still returned.
+- `null` for an issue without a parent.
+
+With the flag, `parent` is returned whether or not `fields` names it. It costs one request per 100 distinct parents. A parent that is already in the result is not requested again, and a result without parents costs nothing extra.
+
+```python
+list_redmine_issues(
+    project_id="my-project",
+    fields=["id", "subject"],
+    include_parent=True,
+)
+# Returns: [{"id": 123, "subject": "Bug fix", "parent": {"id": 100, "subject": "Upgrade the portal", "tracker": {"id": 2, "name": "Feature"}}}, ...]
 ```
 
 ---
