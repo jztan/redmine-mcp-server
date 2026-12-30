@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `fields` still returns the id only
   ([#524](https://github.com/jztan/redmine-mcp-server/issues/524)).
 
+### Contributors
+- @mmahmed, added parent details to `list_redmine_issues` and
+  `get_redmine_issue`
+  ([#525](https://github.com/jztan/redmine-mcp-server/pull/525)).
+
 ## [2.28.0] - 2026-12-26
 ### Added
 - `get_redmine_issue` accepts `include_allowed_statuses=true` and returns
