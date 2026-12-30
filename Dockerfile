@@ -4,7 +4,10 @@ FROM python:3.15-slim AS builder
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_CACHE_DIR=/opt/uv-cache
+    UV_CACHE_DIR=/opt/uv-cache \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON=/usr/local/bin/python3 \
+    UV_PYTHON_DOWNLOADS=never
 
 # Install uv package manager
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
@@ -17,9 +20,9 @@ COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
 COPY README.md ./
 
-# Install dependencies and the project in a virtual environment
-RUN uv venv /opt/venv && \
-    uv pip install . --python=/opt/venv/bin/python
+# Install the project and the exact dependency versions from uv.lock, the ones
+# CI tests. --locked fails the build if the lock is out of date.
+RUN uv sync --locked --no-dev --no-editable
 
 # Production stage
 FROM python:3.15-slim AS runtime
