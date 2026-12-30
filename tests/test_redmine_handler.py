@@ -15,6 +15,8 @@ from unittest.mock import Mock, PropertyMock, patch
 # Add the src directory to the path so we can import our modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+# Importing _http_routes is what registers /files/{file_id} on the server.
+from redmine_mcp_server import _http_routes  # noqa: E402,F401
 from redmine_mcp_server.tools.issues import get_redmine_issue  # noqa: E402
 from redmine_mcp_server.tools.projects import (  # noqa: E402
     list_redmine_projects,
@@ -1997,6 +1999,8 @@ class TestServeAttachmentEndpointEdgeCases:
 
         # Should still return 404 (file expired) even if cleanup OSError occurred
         assert response.status_code == 404
+        assert response.text == "File expired"
+        assert test_file.exists()
 
     @pytest.mark.asyncio
     async def test_invalid_datetime_format_in_metadata(self, tmp_path):
