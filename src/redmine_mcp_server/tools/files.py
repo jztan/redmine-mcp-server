@@ -539,7 +539,9 @@ async def get_redmine_attachment(
             content_type = getattr(
                 attachment, "content_type", "application/octet-stream"
             )
-            content_url = getattr(attachment, "content_url", "")
+            # Not content_url: Redmine builds that from the host name it was
+            # asked under, and the credentials would go to whatever it names.
+            download_url = f"{client.url}/attachments/download/{attachment_id}"
 
             # Prepare UUID-based storage directory
             attachments_dir = Path(os.getenv("ATTACHMENTS_DIR", "./attachments"))
@@ -568,7 +570,7 @@ async def get_redmine_attachment(
                 "ATTACHMENT_MAX_DOWNLOAD_BYTES",
                 _ATTACHMENT_MAX_DOWNLOAD_BYTES_DEFAULT,
             )
-            response = client.download(content_url, savepath=None)
+            response = client.download(download_url, savepath=None)
 
             try:
                 byte_count = 0

@@ -31,6 +31,14 @@ This guide covers common issues and solutions for the Redmine MCP Server.
    - Access your Redmine URL in a web browser
    - Check with your Redmine administrator if server is up
 
+### Redmine Redirected the Request to Another Address
+
+**Symptom:** most tools fail with `"code": "REDIRECT_REFUSED"` and a message naming another address. `/health`, and the startup check and user lookup in `trusted-header` mode, report an HTTP 3xx status such as `HTTP 302` instead.
+
+**Cause:** `REDMINE_URL` answers with a redirect to another host or port, or from `https` to `http`. The server does not follow it, because the request carries your Redmine credentials and data. Common reasons are a missing or extra `www.`, an old domain, or a proxy sending requests to a login page.
+
+**Solution:** if the address in the message is your Redmine, set `REDMINE_URL` to it. If you don't recognize it, check the proxy in front of Redmine before changing anything.
+
 ### Network Timeout Errors
 
 **Symptoms:**

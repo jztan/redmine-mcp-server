@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Literal, Optional, Union
 from urllib.parse import urlparse
 
+import requests
 from dotenv import load_dotenv
 from fastmcp.server.dependencies import (  # noqa: F401 (read via globals())
     get_access_token,
@@ -197,6 +198,60 @@ def _build_requests_config() -> dict:
     return requests_config
 
 
+class RedirectRefusedError(Exception):
+    """Redmine answered an API request with a redirect to another address."""
+
+    def __init__(self, url: str) -> None:
+        # Scheme, host and port only: the rest of the URL is whatever the
+        # answering server put there, and may carry credentials.
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        try:
+            port = f":{parsed.port}" if parsed.port else ""
+        except ValueError:  # not a number, or out of range
+            port = ""
+        self.address = f"{parsed.scheme}://{host}{port}"
+        super().__init__(f"Redirect to {self.address} refused")
+
+
+class _RedmineSession(requests.Session):
+    """A session that keeps Redmine credentials with the configured Redmine.
+
+    On a redirect to another host or port, or from https to http, requests
+    drops ``Authorization`` but resends every other header, the API key among
+    them, and the body on a 307 or 308. ``rebuild_auth`` runs before each
+    redirected request is sent, so raising there means nothing leaves.
+    """
+
+    # An API call is refused: past the credentials, its body and its answer
+    # belong to Redmine too. A download may be redirected to file storage, so
+    # it goes on without the credentials.
+    follow_to_other_hosts = False
+
+    def rebuild_auth(self, prepared_request, response):
+        # Compared with the first request too, not only the previous one: a
+        # second redirect within the other host has not come back to Redmine.
+        first = response.history[0] if response.history else response
+        if any(
+            self.should_strip_auth(r.request.url, prepared_request.url)
+            for r in (first, response)
+        ):
+            if not self.follow_to_other_hosts:
+                raise RedirectRefusedError(prepared_request.url)
+            for header in (
+                "X-Redmine-API-Key",
+                "X-Redmine-Switch-User",
+                "Authorization",
+                "Cookie",
+            ):
+                prepared_request.headers.pop(header, None)
+            # Not super(): it adds a .netrc login, which ignores the port.
+            return
+        super().rebuild_auth(prepared_request, response)
+
+
 class TimeoutSyncEngine(SyncEngine):
     """SyncEngine that puts REDMINE_TIMEOUT on every request.
 
@@ -214,7 +269,22 @@ class TimeoutSyncEngine(SyncEngine):
 
     The timeout is read per request, not captured at construction, so the
     cached legacy client picks up an env change without being rebuilt.
+
+    Its sessions are ``_RedmineSession``, for the same reason: every client
+    and every ``Redmine.session()`` copy gets the redirect rules.
     """
+
+    def __init__(self, **options):
+        super().__init__(**options)
+        # Only Redmine.download() asks for the raw response.
+        self.session.follow_to_other_hosts = self.return_raw_response
+
+    @staticmethod
+    def create_session(**params):
+        session = _RedmineSession()
+        for param, value in params.items():
+            setattr(session, param, value)
+        return session
 
     @staticmethod
     def construct_request_kwargs(method, headers, params, data):

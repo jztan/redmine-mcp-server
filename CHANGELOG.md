@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#524](https://github.com/jztan/redmine-mcp-server/issues/524)).
 
 ### Fixed
+- Security: when Redmine, or a proxy in front of it, redirected a request to
+  another host or port, or from https to http, the server followed and sent the
+  Redmine API key there. In `trusted-header` mode that is an administrator's
+  key. A redirected write could also send its content, in every auth mode. API
+  calls now stop with a `REDIRECT_REFUSED` error that names the address, and
+  redirected attachment downloads no longer carry the key. If your `REDMINE_URL`
+  relies on such a redirect, set it to the final address.
+- Security: `get_redmine_attachment` sent the Redmine credentials to whatever
+  host Redmine named in the attachment's `content_url`. It now always downloads
+  from `REDMINE_URL`.
 - Require fastmcp 4.2.11 or newer. In `oauth-proxy` and `api-key-login` modes,
   earlier versions accepted a request body of any size on some OAuth routes,
   without a login, which could use up the server's memory. Bodies over 4 MiB
@@ -43,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#530](https://github.com/jztan/redmine-mcp-server/issues/530)).
 
 ### Contributors
+- @ganeshjkale, reported the API key sent on redirects, privately
 - @mmahmed, added parent details to `list_redmine_issues` and
   `get_redmine_issue`
   ([#525](https://github.com/jztan/redmine-mcp-server/pull/525)).

@@ -73,6 +73,7 @@ Codes returned for a failed Redmine request:
 | `VALIDATION_FAILED` | Redmine answered 422 and rejected the submitted values |
 | `SERVER_ERROR` | Redmine answered with a 5xx status |
 | `PROTOCOL_MISMATCH` | `REDMINE_URL` uses the wrong scheme (`http` vs `https`) |
+| `REDIRECT_REFUSED` | Redmine redirected the request to another host or port, or from `https` to `http`. Set `REDMINE_URL` to the final address |
 | `VERSION_MISMATCH` | The feature needs a newer Redmine or plugin version |
 | `READ_ONLY` | A write was refused because `REDMINE_MCP_READ_ONLY=true` |
 | `DELETE_DISABLED` | A delete was refused because `REDMINE_MCP_DISABLE_DELETE=true` |

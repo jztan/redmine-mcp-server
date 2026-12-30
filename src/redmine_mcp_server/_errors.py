@@ -145,6 +145,18 @@ def _handle_redmine_error(
     if isinstance(e, PerUserAuthError):
         return {"error": e.message, "code": "PER_USER_AUTH"}
 
+    if isinstance(e, _client.RedirectRefusedError):
+        logger.error(f"Redirect to {e.address} refused during {operation}")
+        return {
+            "error": (
+                f"Redmine at {redmine_url} redirected the request to "
+                f"{e.address}. The redirect was not followed, because it would "
+                "send the request to a different address. If Redmine has "
+                "moved there, set REDMINE_URL to its new address."
+            ),
+            "code": "REDIRECT_REFUSED",
+        }
+
     # Redmine answers 412 when X-Redmine-Switch-User names a login that does
     # not exist or is not active (trusted-header mode).
     if isinstance(e, ImpersonateError):
