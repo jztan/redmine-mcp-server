@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from datetime import date
 from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Tuple, Union
 
 from pydantic import Field
@@ -83,6 +84,7 @@ from .._validation import (
     _reject_non_scalar_filter_values,
     _reject_reserved_query_keys,
     _reject_unregistered_filter_keys,
+    _validate_hours,
 )
 from ..server import mcp
 from .files import _build_upload_descriptors
@@ -3151,6 +3153,122 @@ def _unapplied_update_fields(
     return unapplied
 
 
+_WRITABLE_TIME_ENTRY_KEYS = (
+    "hours",
+    "activity_id",
+    "comments",
+    "spent_on",
+    "custom_fields",
+)
+
+
+def _validate_issue_time_entry(
+    time_entry: Any,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Validate and normalize a top-level ``time_entry`` payload for issue update."""
+    if not isinstance(time_entry, dict) or not time_entry:
+        return None, {
+            "error": (
+                "'time_entry' must be a non-empty object with at least 'hours'. "
+                'Example: {"hours": 0.5, "activity_id": 9, "comments": "Fix"}'
+            )
+        }
+
+    unknown = [k for k in time_entry if k not in _WRITABLE_TIME_ENTRY_KEYS]
+    if unknown:
+        return None, {
+            "error": (
+                "Unknown key(s) in 'time_entry': "
+                f"{', '.join(sorted(str(k) for k in unknown))}. Accepted keys are: "
+                f"{', '.join(_WRITABLE_TIME_ENTRY_KEYS)}."
+            )
+        }
+
+    hours = time_entry.get("hours")
+    if hours is None:
+        return None, {"error": "'time_entry.hours' is required."}
+    hours_error = _validate_hours(hours)
+    if hours_error is not None:
+        return None, {"error": f"'time_entry.hours': {hours_error}"}
+
+    payload: Dict[str, Any] = {"hours": hours}
+
+    activity_id = time_entry.get("activity_id")
+    if activity_id is not None:
+        if not _is_positive_int(activity_id):
+            return None, {
+                "error": "'time_entry.activity_id' must be a positive integer."
+            }
+        payload["activity_id"] = activity_id
+
+    comments = time_entry.get("comments")
+    if comments is not None:
+        if not isinstance(comments, str):
+            return None, {"error": "'time_entry.comments' must be a string."}
+        payload["comments"] = comments
+
+    spent_on = time_entry.get("spent_on")
+    if spent_on is not None:
+        if not isinstance(spent_on, str) or not _ISO_DATE.match(spent_on):
+            return None, {
+                "error": "'time_entry.spent_on' must be a string in YYYY-MM-DD format."
+            }
+        try:
+            date.fromisoformat(spent_on)
+        except ValueError:
+            return None, {
+                "error": f"'time_entry.spent_on' is not a valid date: {spent_on!r}."
+            }
+        payload["spent_on"] = spent_on
+
+    custom_fields = time_entry.get("custom_fields")
+    if custom_fields is not None:
+        if not isinstance(custom_fields, list):
+            return None, {"error": "'time_entry.custom_fields' must be a list."}
+        normalized_cf: List[Dict[str, Any]] = []
+        for idx, item in enumerate(custom_fields):
+            if (
+                not isinstance(item, dict)
+                or not set(item) <= {"id", "value"}
+                or not _is_positive_int(item.get("id"))
+                or "value" not in item
+            ):
+                return None, {
+                    "error": (
+                        f"'time_entry.custom_fields[{idx}]' must be an object with "
+                        "positive integer 'id' and 'value' keys only."
+                    )
+                }
+            normalized_cf.append({"id": item["id"], "value": item["value"]})
+        payload["custom_fields"] = normalized_cf
+
+    return payload, None
+
+
+def _submit_issue_update(
+    client: Any,
+    issue_id: int,
+    update_kwargs: Dict[str, Any],
+    time_entry_payload: Optional[Dict[str, Any]],
+) -> None:
+    """Send an issue update, attaching top-level ``time_entry`` when given."""
+    if time_entry_payload is None:
+        client.issue.update(issue_id, **update_kwargs)
+        return
+    issue_manager = client.issue
+    issue_body = (
+        issue_manager.resource_class.bulk_decode(update_kwargs, issue_manager)
+        if update_kwargs
+        else {}
+    )
+    url = f"{client.url.rstrip('/')}/issues/{issue_id}.json"
+    client.engine.request(
+        "put",
+        url,
+        data={"issue": issue_body, "time_entry": time_entry_payload},
+    )
+
+
 @mcp.tool()
 async def update_redmine_issue(
     issue_id: int,
@@ -3160,6 +3278,7 @@ async def update_redmine_issue(
     description_expected_sha256: Optional[str] = None,
     description_upload_id: Optional[str] = None,
     last_seen_journal_id: Optional[int] = None,
+    time_entry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Update an existing Redmine issue.
 
@@ -3294,6 +3413,15 @@ async def update_redmine_issue(
             refuse omitted values when the issue has journals. When active, the
             result returns ``journal_id`` and any ``new_journals`` that landed
             between read and write.
+        time_entry: Optional time entry sent as a top-level ``time_entry``
+            object on ``PUT /issues/:id.json`` so Redmine saves it in the same
+            transaction as the issue update (required by plugins such as
+            ``redmine_enforce_time_entry`` on status transitions). Accepted
+            keys: ``hours`` (required positive number), ``activity_id``
+            (optional positive int; use ``list_time_entry_activities`` with
+            the issue's ``project_id``), ``comments`` (optional string),
+            ``spent_on`` (optional ``YYYY-MM-DD`` string), and
+            ``custom_fields`` (optional list).
     """
 
     if _is_read_only_mode():
@@ -3306,6 +3434,20 @@ async def update_redmine_issue(
                 "'fields'."
             )
         }
+
+    if "time_entry" in fields:
+        return {
+            "error": (
+                "Put time entry fields in the dedicated 'time_entry' parameter, "
+                "not in 'fields'."
+            )
+        }
+
+    time_entry_payload: Optional[Dict[str, Any]] = None
+    if time_entry is not None:
+        time_entry_payload, time_entry_error = _validate_issue_time_entry(time_entry)
+        if time_entry_error is not None:
+            return time_entry_error
 
     update_fields = dict(fields)
 
@@ -3555,9 +3697,15 @@ async def update_redmine_issue(
                 or upload_descriptors
                 or tags_update_needed
                 or agile_update_needed
+                or time_entry_payload
             )
             update_kwargs: Dict[str, Any] = {}
-            if update_fields or upload_descriptors or tags_update_needed:
+            if (
+                update_fields
+                or upload_descriptors
+                or tags_update_needed
+                or time_entry_payload
+            ):
                 # As on create: a name that cannot be resolved, or a lookup
                 # that cannot run, is the caller's to fix, and nothing has
                 # been written yet -- not an error in the update itself.
@@ -3572,7 +3720,12 @@ async def update_redmine_issue(
                     update_kwargs["tag_list"] = tag_list
                 if upload_descriptors:
                     update_kwargs["uploads"] = upload_descriptors
-                _get_redmine_client().issue.update(issue_id, **update_kwargs)
+                _submit_issue_update(
+                    _get_redmine_client(),
+                    issue_id,
+                    update_kwargs,
+                    time_entry_payload,
+                )
             if agile_update_needed:
                 try:
                     _apply_agile_data(issue_id, agile_attrs)
@@ -3645,7 +3798,12 @@ async def update_redmine_issue(
                     retry_kwargs["tag_list"] = tag_list
                 if upload_descriptors:
                     retry_kwargs["uploads"] = upload_descriptors
-                _get_redmine_client().issue.update(issue_id, **retry_kwargs)
+                _submit_issue_update(
+                    _get_redmine_client(),
+                    issue_id,
+                    retry_kwargs,
+                    time_entry_payload,
+                )
                 if agile_update_needed:
                     try:
                         _apply_agile_data(issue_id, agile_attrs)

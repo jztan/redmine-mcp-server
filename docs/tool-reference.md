@@ -1570,6 +1570,12 @@ Updates an existing issue with the provided fields. Blocked when `REDMINE_MCP_RE
 **Parameters:**
 - `issue_id` (integer, required): ID of the issue to update
 - `fields` (object, required): Dictionary of fields to update
+- `time_entry` (object, optional): Time entry sent as a top-level `time_entry` object on `PUT /issues/:id.json` so Redmine saves it in the same transaction as the issue update (useful with plugins such as `redmine_enforce_time_entry` that require logged time on status transitions). Accepted keys:
+  - `hours` (number, required): Positive, finite hours spent
+  - `activity_id` (integer, optional): Activity ID (use `list_time_entry_activities` with the issue's `project_id`)
+  - `comments` (string, optional): Time entry comment
+  - `spent_on` (string, optional): Date in `YYYY-MM-DD` format
+  - `custom_fields` (list, optional): Custom field entries for the time entry
 - `uploads` (list, optional): Files to attach to the issue. Maximum 10 items. Each item is an object with:
   - Exactly ONE source key:
     - `content_base64` (string): Raw file bytes encoded as base64. `filename` is required when using this source.
