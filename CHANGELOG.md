@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `update_redmine_issue` accepts an optional `time_entry` object (`hours`,
+  `activity_id`, `comments`, `spent_on`, `custom_fields`) sent at the top
+  level of `PUT /issues/:id.json` so Redmine saves it in the same transaction
+  as the issue update, as plugins such as `redmine_enforce_time_entry`
+  require on status transitions. A non-empty `time_entry` requires the
+  `log_time` OAuth scope. `activity_id` is required unless Redmine has a
+  default time entry activity; when Redmine rejects a call with `Log time is
+  invalid`, the error hint points to `activity_id` and
+  `list_time_entry_activities`. After the write, `spent_hours` is compared
+  before and after: if it did not increase, `time_entry` is listed in
+  `unapplied_fields`; if `spent_hours` is absent from the issue payload, it
+  is listed in `unverified_fields`
+  ([#533](https://github.com/jztan/redmine-mcp-server/issues/533)).
 - `list_redmine_issues` and `get_redmine_issue` take `include_parent`, which
   returns `parent` as `{"id", "subject", "tracker"}`, the shape
   `include_children` uses. Redmine sends a parent as an id only, so naming the
