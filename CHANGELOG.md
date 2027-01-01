@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - @mmahmed, added parent details to `list_redmine_issues` and
   `get_redmine_issue`
   ([#525](https://github.com/jztan/redmine-mcp-server/pull/525)).
+- @omertahaoztop, added `time_entry` to `update_redmine_issue`
+  ([#532](https://github.com/jztan/redmine-mcp-server/pull/532)).
 
 ## [2.28.0] - 2026-12-26
 ### Added
