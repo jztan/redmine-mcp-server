@@ -5,8 +5,10 @@ relations, watchers, notes, and categories.
 import hashlib
 import json
 import logging
+import math
 import os
 import re
+from datetime import date
 from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Tuple, Union
 
 from pydantic import Field
@@ -83,6 +85,7 @@ from .._validation import (
     _reject_non_scalar_filter_values,
     _reject_reserved_query_keys,
     _reject_unregistered_filter_keys,
+    _validate_hours,
 )
 from ..server import mcp
 from .files import _build_upload_descriptors
@@ -3151,6 +3154,177 @@ def _unapplied_update_fields(
     return unapplied
 
 
+_WRITABLE_TIME_ENTRY_KEYS = (
+    "hours",
+    "activity_id",
+    "comments",
+    "spent_on",
+    "custom_fields",
+)
+
+
+def _validate_issue_time_entry(
+    time_entry: Any,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Validate and normalize a top-level ``time_entry`` payload for issue update."""
+    if not isinstance(time_entry, dict) or not time_entry:
+        return None, {
+            "error": (
+                "'time_entry' must be a non-empty object with at least 'hours'. "
+                'Example: {"hours": 0.5, "activity_id": 9, "comments": "Fix"}'
+            )
+        }
+
+    unknown = [k for k in time_entry if k not in _WRITABLE_TIME_ENTRY_KEYS]
+    if unknown:
+        return None, {
+            "error": (
+                "Unknown key(s) in 'time_entry': "
+                f"{', '.join(sorted(str(k) for k in unknown))}. Accepted keys are: "
+                f"{', '.join(_WRITABLE_TIME_ENTRY_KEYS)}."
+            )
+        }
+
+    hours = time_entry.get("hours")
+    if hours is None:
+        return None, {"error": "'time_entry.hours' is required."}
+    hours_error = _validate_hours(hours)
+    if hours_error is not None:
+        return None, {"error": f"'time_entry.hours': {hours_error}"}
+
+    payload: Dict[str, Any] = {"hours": hours}
+
+    activity_id = time_entry.get("activity_id")
+    if activity_id is not None:
+        if not _is_positive_int(activity_id):
+            return None, {
+                "error": "'time_entry.activity_id' must be a positive integer."
+            }
+        payload["activity_id"] = activity_id
+
+    comments = time_entry.get("comments")
+    if comments is not None:
+        if not isinstance(comments, str):
+            return None, {"error": "'time_entry.comments' must be a string."}
+        payload["comments"] = comments
+
+    spent_on = time_entry.get("spent_on")
+    if spent_on is not None:
+        if not isinstance(spent_on, str) or not _ISO_DATE.match(spent_on):
+            return None, {
+                "error": "'time_entry.spent_on' must be a string in YYYY-MM-DD format."
+            }
+        try:
+            date.fromisoformat(spent_on)
+        except ValueError:
+            return None, {
+                "error": f"'time_entry.spent_on' is not a valid date: {spent_on!r}."
+            }
+        payload["spent_on"] = spent_on
+
+    custom_fields = time_entry.get("custom_fields")
+    if custom_fields is not None:
+        if not isinstance(custom_fields, list):
+            return None, {"error": "'time_entry.custom_fields' must be a list."}
+        normalized_cf: List[Dict[str, Any]] = []
+        for idx, item in enumerate(custom_fields):
+            if (
+                not isinstance(item, dict)
+                or not set(item) <= {"id", "value"}
+                or not _is_positive_int(item.get("id"))
+                or "value" not in item
+            ):
+                return None, {
+                    "error": (
+                        f"'time_entry.custom_fields[{idx}]' must be an object with "
+                        "positive integer 'id' and 'value' keys only."
+                    )
+                }
+            normalized_cf.append({"id": item["id"], "value": item["value"]})
+        payload["custom_fields"] = normalized_cf
+
+    return payload, None
+
+
+_LOG_TIME_INVALID_HINT = (
+    "Redmine rejected 'time_entry' with 'Log time is invalid'. "
+    "'activity_id' is required unless Redmine has a default time entry "
+    "activity; call list_time_entry_activities with the issue's project_id "
+    "to find a valid activity_id, and check any required time entry fields."
+)
+
+
+def _issue_spent_hours(issue: Any) -> Optional[float]:
+    """Return numeric ``spent_hours`` from an issue's raw payload, or ``None``."""
+    if issue is None:
+        return None
+    try:
+        raw = issue.raw()
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    value = raw.get("spent_hours")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    hours = float(value)
+    return hours if math.isfinite(hours) else None
+
+
+def _augment_update_validation_error(
+    envelope: Dict[str, Any], error_message: str, has_time_entry: bool
+) -> Dict[str, Any]:
+    """Add ``time_entry`` activity guidance for ``Log time is invalid``."""
+    if not has_time_entry or "log time is invalid" not in (error_message or "").lower():
+        return _augment_validation_error_with_field_hint(envelope, error_message)
+
+    message = error_message or ""
+    if "Validation failed:" in message:
+        message = message.split("Validation failed:", 1)[1]
+    remaining_parts = [
+        part.strip()
+        for part in message.split(",")
+        if part.strip() and part.strip().lower() != "log time is invalid"
+    ]
+    remaining_message = ", ".join(remaining_parts)
+    augmented = (
+        _augment_validation_error_with_field_hint(envelope, remaining_message)
+        if remaining_message
+        else dict(envelope)
+    )
+    existing_hint = augmented.get("hint")
+    augmented["hint"] = (
+        f"{existing_hint} {_LOG_TIME_INVALID_HINT}"
+        if existing_hint
+        else _LOG_TIME_INVALID_HINT
+    )
+    return augmented
+
+
+def _submit_issue_update(
+    client: Any,
+    issue_id: int,
+    update_kwargs: Dict[str, Any],
+    time_entry_payload: Optional[Dict[str, Any]],
+) -> None:
+    """Send an issue update, attaching top-level ``time_entry`` when given."""
+    if time_entry_payload is None:
+        client.issue.update(issue_id, **update_kwargs)
+        return
+    issue_manager = client.issue
+    issue_body = (
+        issue_manager.resource_class.bulk_decode(update_kwargs, issue_manager)
+        if update_kwargs
+        else {}
+    )
+    url = f"{client.url.rstrip('/')}/issues/{issue_id}.json"
+    client.engine.request(
+        "put",
+        url,
+        data={"issue": issue_body, "time_entry": time_entry_payload},
+    )
+
+
 @mcp.tool()
 async def update_redmine_issue(
     issue_id: int,
@@ -3160,6 +3334,7 @@ async def update_redmine_issue(
     description_expected_sha256: Optional[str] = None,
     description_upload_id: Optional[str] = None,
     last_seen_journal_id: Optional[int] = None,
+    time_entry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Update an existing Redmine issue.
 
@@ -3203,13 +3378,19 @@ async def update_redmine_issue(
     note, was still written. Custom fields are named ``cf_<id>``, and a status
     set by name is reported as ``status_name``. The key is omitted when every
     checked field landed. Only ids, dates, ``done_ratio``, numeric
-    ``estimated_hours``, ``is_private``, ``subject``, ``description`` and
-    custom field values are checked, never notes, uploads, watchers or plugin
-    fields. An unknown ``status_name`` is refused before anything is written.
+    ``estimated_hours``, ``is_private``, ``subject``, ``description``,
+    custom field values and ``time_entry`` (via ``spent_hours``) are checked,
+    never notes, uploads, watchers or plugin fields. An unknown
+    ``status_name`` is refused before anything is written.
 
     Any other snake_case key is sent as a top-level attribute, which Redmine
     ignores without an error if it does not know it. Such keys are listed in
-    ``unverified_fields``, omitted when there are none.
+    ``unverified_fields``, omitted when there are none. When ``time_entry`` is
+    supplied, ``spent_hours`` is compared before and after the write: if it did
+    not increase (for example, missing ``log_time`` permission in the project),
+    ``time_entry`` is listed in ``unapplied_fields``; if ``spent_hours`` is
+    absent from the issue payload (for example, missing ``view_time_entries``),
+    ``time_entry`` is listed in ``unverified_fields``.
 
     Args:
         issue_id: The issue to update.
@@ -3294,6 +3475,16 @@ async def update_redmine_issue(
             refuse omitted values when the issue has journals. When active, the
             result returns ``journal_id`` and any ``new_journals`` that landed
             between read and write.
+        time_entry: Optional time entry sent as a top-level ``time_entry``
+            object on ``PUT /issues/:id.json`` so Redmine saves it in the same
+            transaction as the issue update (required by plugins such as
+            ``redmine_enforce_time_entry`` on status transitions). Accepted
+            keys: ``hours`` (required positive number), ``activity_id``
+            (positive int; required unless Redmine has a default time entry
+            activity -- use ``list_time_entry_activities`` with the issue's
+            ``project_id``), ``comments`` (optional string), ``spent_on``
+            (optional ``YYYY-MM-DD`` string), and ``custom_fields`` (optional
+            list).
     """
 
     if _is_read_only_mode():
@@ -3306,6 +3497,20 @@ async def update_redmine_issue(
                 "'fields'."
             )
         }
+
+    if "time_entry" in fields:
+        return {
+            "error": (
+                "Put time entry fields in the dedicated 'time_entry' parameter, "
+                "not in 'fields'."
+            )
+        }
+
+    time_entry_payload: Optional[Dict[str, Any]] = None
+    if time_entry is not None:
+        time_entry_payload, time_entry_error = _validate_issue_time_entry(time_entry)
+        if time_entry_error is not None:
+            return time_entry_error
 
     update_fields = dict(fields)
 
@@ -3384,6 +3589,7 @@ async def update_redmine_issue(
                     f"reading issue {issue_id} to patch its description",
                     {"resource_type": "issue", "resource_id": issue_id},
                 )
+            prefetched_issue = current_issue
 
         patched, patch_error = _apply_text_edits(
             getattr(current_issue, "description", "") or "",
@@ -3494,22 +3700,33 @@ async def update_redmine_issue(
             # Compared with what the caller asked for, after name resolution
             # but before any required-field autofill a retry adds.
             unverified = _unverified_issue_fields(update_fields)
-            if unverified:
-                result["unverified_fields"] = unverified
             try:
                 payload = issue.raw()
             except Exception:
                 payload = None
-            if not isinstance(payload, dict):
-                return result
-            unapplied = _unapplied_update_fields(update_fields, payload)
-            if status_named:
-                if "status_id" not in update_fields:
-                    # The lookup failed, so no status was sent at all.
-                    unapplied.append("status_name")
-                unapplied = [
-                    "status_name" if key == "status_id" else key for key in unapplied
-                ]
+            unapplied: List[str] = []
+            if isinstance(payload, dict):
+                unapplied = _unapplied_update_fields(update_fields, payload)
+                if status_named:
+                    if "status_id" not in update_fields:
+                        # The lookup failed, so no status was sent at all.
+                        unapplied.append("status_name")
+                    unapplied = [
+                        "status_name" if key == "status_id" else key
+                        for key in unapplied
+                    ]
+            if time_entry_payload is not None:
+                after_spent = _issue_spent_hours(issue)
+                if after_spent is None or before_spent_hours is None:
+                    if "time_entry" not in unverified:
+                        unverified.append("time_entry")
+                else:
+                    expected = float(time_entry_payload["hours"])
+                    tolerance = min(0.005, expected / 2.0)
+                    if after_spent < before_spent_hours + expected - tolerance:
+                        unapplied.append("time_entry")
+            if unverified:
+                result["unverified_fields"] = unverified
             # Omitted when empty, like ``unmapped_fields`` beside it.
             if unapplied:
                 result["unapplied_fields"] = unapplied
@@ -3549,15 +3766,23 @@ async def update_redmine_issue(
                 result = _augment_with_agile_data(issue_id, result)
             return _with_unapplied(result, updated_issue)
 
+        before_issue: Any = None
+        before_spent_hours: Optional[float] = None
         try:
             did_write = bool(
                 update_fields
                 or upload_descriptors
                 or tags_update_needed
                 or agile_update_needed
+                or time_entry_payload
             )
             update_kwargs: Dict[str, Any] = {}
-            if update_fields or upload_descriptors or tags_update_needed:
+            if (
+                update_fields
+                or upload_descriptors
+                or tags_update_needed
+                or time_entry_payload
+            ):
                 # As on create: a name that cannot be resolved, or a lookup
                 # that cannot run, is the caller's to fix, and nothing has
                 # been written yet -- not an error in the update itself.
@@ -3567,12 +3792,25 @@ async def update_redmine_issue(
                     )
                 except ValueError as e:
                     return {"error": str(e)}
+                if time_entry_payload is not None:
+                    before_issue = prefetched_issue
+                    if before_issue is None:
+                        try:
+                            before_issue = _get_redmine_client().issue.get(issue_id)
+                        except Exception:
+                            before_issue = None
+                    before_spent_hours = _issue_spent_hours(before_issue)
                 update_kwargs = dict(update_fields)
                 if tags_update_needed:
                     update_kwargs["tag_list"] = tag_list
                 if upload_descriptors:
                     update_kwargs["uploads"] = upload_descriptors
-                _get_redmine_client().issue.update(issue_id, **update_kwargs)
+                _submit_issue_update(
+                    _get_redmine_client(),
+                    issue_id,
+                    update_kwargs,
+                    time_entry_payload,
+                )
             if agile_update_needed:
                 try:
                     _apply_agile_data(issue_id, agile_attrs)
@@ -3584,39 +3822,51 @@ async def update_redmine_issue(
                     )
             return _fetch_updated_result(did_write, update_kwargs)
         except ValidationError as e:
+            has_time_entry = time_entry_payload is not None
             if not _is_required_custom_field_autofill_enabled():
-                return _augment_validation_error_with_field_hint(
+                return _augment_update_validation_error(
                     _handle_redmine_error(
                         e,
                         f"updating issue {issue_id}",
                         {"resource_type": "issue", "resource_id": issue_id},
                     ),
                     str(e),
+                    has_time_entry=has_time_entry,
                 )
 
             missing_names = _extract_missing_required_field_names(str(e))
+            if has_time_entry:
+                missing_names = [
+                    name for name in missing_names if name.lower() != "log time"
+                ]
             if not missing_names:
-                return _augment_validation_error_with_field_hint(
+                return _augment_update_validation_error(
                     _handle_redmine_error(
                         e,
                         f"updating issue {issue_id}",
                         {"resource_type": "issue", "resource_id": issue_id},
                     ),
                     str(e),
+                    has_time_entry=has_time_entry,
                 )
 
             try:
-                issue = _get_redmine_client().issue.get(issue_id)
+                issue = (
+                    before_issue
+                    if before_issue is not None
+                    else _get_redmine_client().issue.get(issue_id)
+                )
                 project = getattr(issue, "project", None)
                 project_id = getattr(project, "id", None)
                 if project_id is None:
-                    return _augment_validation_error_with_field_hint(
+                    return _augment_update_validation_error(
                         _handle_redmine_error(
                             e,
                             f"updating issue {issue_id}",
                             {"resource_type": "issue", "resource_id": issue_id},
                         ),
                         str(e),
+                        has_time_entry=has_time_entry,
                     )
 
                 retry_fields = _augment_fields_with_required_custom_fields(
@@ -3627,13 +3877,14 @@ async def update_redmine_issue(
 
                 # Retry only when we have actually augmented payload.
                 if retry_fields == update_fields:
-                    return _augment_validation_error_with_field_hint(
+                    return _augment_update_validation_error(
                         _handle_redmine_error(
                             e,
                             f"updating issue {issue_id}",
                             {"resource_type": "issue", "resource_id": issue_id},
                         ),
                         str(e),
+                        has_time_entry=has_time_entry,
                     )
 
                 logger.info(
@@ -3645,7 +3896,12 @@ async def update_redmine_issue(
                     retry_kwargs["tag_list"] = tag_list
                 if upload_descriptors:
                     retry_kwargs["uploads"] = upload_descriptors
-                _get_redmine_client().issue.update(issue_id, **retry_kwargs)
+                _submit_issue_update(
+                    _get_redmine_client(),
+                    issue_id,
+                    retry_kwargs,
+                    time_entry_payload,
+                )
                 if agile_update_needed:
                     try:
                         _apply_agile_data(issue_id, agile_attrs)
@@ -3657,13 +3913,14 @@ async def update_redmine_issue(
                         )
                 return _fetch_updated_result(True, retry_kwargs)
             except Exception as retry_error:
-                return _augment_validation_error_with_field_hint(
+                return _augment_update_validation_error(
                     _handle_redmine_error(
                         retry_error,
                         f"updating issue {issue_id}",
                         {"resource_type": "issue", "resource_id": issue_id},
                     ),
                     str(retry_error),
+                    has_time_entry=has_time_entry,
                 )
         except Exception as e:
             return _handle_redmine_error(

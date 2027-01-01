@@ -1570,6 +1570,12 @@ Updates an existing issue with the provided fields. Blocked when `REDMINE_MCP_RE
 **Parameters:**
 - `issue_id` (integer, required): ID of the issue to update
 - `fields` (object, required): Dictionary of fields to update
+- `time_entry` (object, optional): Time entry sent as a top-level `time_entry` object on `PUT /issues/:id.json` so Redmine saves it in the same transaction as the issue update (useful with plugins such as `redmine_enforce_time_entry` that require logged time on status transitions). Accepted keys:
+  - `hours` (number, required): Positive, finite hours spent
+  - `activity_id` (integer): Activity ID; required unless Redmine has a default time entry activity (use `list_time_entry_activities` with the issue's `project_id`)
+  - `comments` (string, optional): Time entry comment
+  - `spent_on` (string, optional): Date in `YYYY-MM-DD` format
+  - `custom_fields` (list, optional): Custom field entries for the time entry
 - `uploads` (list, optional): Files to attach to the issue. Maximum 10 items. Each item is an object with:
   - Exactly ONE source key:
     - `content_base64` (string): Raw file bytes encoded as base64. `filename` is required when using this source.
@@ -1611,12 +1617,12 @@ A failed edit is reported with the index of the pair that failed and leaves the 
 - `journal_id` (integer): ID of the journal entry the attachments were placed on.
 
 `unapplied_fields` (list of strings): the submitted fields the updated issue does not reflect. Redmine discards some writes without an error and saves the rest — a status the workflow does not allow (`Issue#safe_attributes=` deletes `status_id` unconditionally and assigns it only when allowed), a tracker or project outside the allowed targets, a field the workflow makes read-only or the tracker disables, a date, priority or done ratio derived from subtasks, and a custom field the user may not edit. The call still succeeds, and anything else in it, such as a note, was written. Like `unmapped_fields`, the key is omitted when there is nothing to report.
-- Checked: the `*_id` fields (as integers; a project identifier, `"me"` or `"#12"` is not checked), `start_date` and `due_date` (as `YYYY-MM-DD`), `done_ratio`, `estimated_hours` given as a number, `is_private`, `subject`, `description` (ignoring line endings) and custom field values, compared as Redmine stores them.
+- Checked: the `*_id` fields (as integers; a project identifier, `"me"` or `"#12"` is not checked), `start_date` and `due_date` (as `YYYY-MM-DD`), `done_ratio`, `estimated_hours` given as a number, `is_private`, `subject`, `description` (ignoring line endings), custom field values (compared as Redmine stores them), and `time_entry` (via `spent_hours` before and after the write, reporting `time_entry` if it did not increase, e.g. missing `log_time` permission).
 - Custom fields are reported as `cf_<id>`, including ones set by name. A status set through `status_name` is reported as `status_name`.
 - Not checked: `notes`, `private_notes`, `uploads`, `watcher_user_ids`, `deleted_attachment_ids`, `tag_list`, agile fields, extension keys, and a file custom field's upload token. The key's absence makes no claim about them.
 - No extra request: the comparison uses the issue the tool already re-fetches for its response.
 
-`unverified_fields` (list of strings): the `fields` keys sent to Redmine as top-level attributes that the server cannot check, as on `create_redmine_issue` (#380). A snake_case key that is not a standard issue key or a custom field name, such as a plugin attribute, is passed through, and Redmine ignores one it does not know without an error. The call still succeeds; this names what was sent on trust. Omitted when empty.
+`unverified_fields` (list of strings): the `fields` keys sent to Redmine as top-level attributes that the server cannot check, as on `create_redmine_issue` (#380). A snake_case key that is not a standard issue key or a custom field name, such as a plugin attribute, is passed through, and Redmine ignores one it does not know without an error. When `time_entry` is supplied and `spent_hours` is absent from the issue payload (for example, the caller lacks `view_time_entries`), `time_entry` is listed here instead of `unapplied_fields`. The call still succeeds; this names what was sent on trust. Omitted when empty.
 
 **Note:** You can use either `status_id` or `status_name` in fields. When `status_name` is provided, the tool automatically resolves the corresponding status ID. A `status_name` that matches no status is refused before anything is written, naming the statuses that exist.
 You can also update custom fields by name (for example `{"size": "S"}`) or by id as `cf_<id>` (for example `{"cf_7": "S"}`), and the tool will resolve them to Redmine `custom_fields` entries using project custom-field metadata. A name that matches no field, or an id the project does not enable, is refused rather than dropped (see `create_redmine_issue`). You can still pass explicit `custom_fields` with field IDs.

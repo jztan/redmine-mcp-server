@@ -87,7 +87,9 @@ WRITE_SCOPES: list[str] = [
     "edit_issue_notes",  # manage_issue_note(action=edit)
     "edit_own_issue_notes",  # manage_issue_note(action=edit), own notes only
     "set_notes_private",  # manage_issue_note(action=set_private)
-    "log_time",  # manage_time_entry(action=create), import_time_entries
+    # manage_time_entry(action=create), import_time_entries,
+    # update_redmine_issue(time_entry)
+    "log_time",
     "edit_time_entries",  # manage_time_entry(action=update)
     "manage_versions",  # manage_redmine_version
     "manage_categories",  # manage_issue_category
@@ -833,6 +835,16 @@ def _reads_helpdesk_tickets(tool_name: str, arguments: Optional[dict]) -> bool:
     return isinstance(filters, dict) and bool(helpdesk_filters_in(filters))
 
 
+_TIME_ENTRY_SCOPES = frozenset({"log_time"})
+
+
+def _logs_time_on_update(tool_name: str, arguments: Optional[dict]) -> bool:
+    if tool_name != "update_redmine_issue":
+        return False
+    time_entry = (arguments or {}).get("time_entry")
+    return isinstance(time_entry, dict) and bool(time_entry)
+
+
 def required_scopes_for_call(
     tool_name: str,
     entry: ToolScopeEntry,
@@ -847,7 +859,9 @@ def required_scopes_for_call(
     """
     required = _base_scopes_for_call(tool_name, entry, arguments, token_scopes)
     if required is not None and _changes_note_privacy(tool_name, arguments):
-        return required | _NOTE_PRIVACY_SCOPES
+        required = required | _NOTE_PRIVACY_SCOPES
+    if required is not None and _logs_time_on_update(tool_name, arguments):
+        required = required | _TIME_ENTRY_SCOPES
     return required
 
 
