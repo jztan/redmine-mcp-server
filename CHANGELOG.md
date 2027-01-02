@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.29.1] - 2027-01-02
 ### Fixed
 - `get_redmine_attachment` works when `REDMINE_URL` is `http://` and Redmine
   redirects the download to file storage on `https://`. It failed with
@@ -2994,6 +2996,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comprehensive authentication support (username/password and API key)
 - Docker containerization support
 
+[2.29.1]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.29.1
 [2.29.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.29.0
 [2.28.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.28.0
 [2.27.0]: https://github.com/jztan/redmine-mcp-server/releases/tag/v2.27.0
