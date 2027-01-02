@@ -172,6 +172,21 @@ def _handle_redmine_error(
 
     # Check SSLError BEFORE ConnectionError (SSLError inherits from ConnectionError)
     if isinstance(e, RequestsSSLError):
+        if e.request is not None and _client.is_other_host(e.request.url):
+            # Not the exception: it quotes the path, and a storage URL is
+            # often signed.
+            failed = _client.url_address(e.request.url)
+            logger.error(f"SSL error during {operation}: redirected to {failed}")
+            return {
+                "error": (
+                    f"SSL/TLS error connecting to {failed}, where Redmine "
+                    "redirected the download. Its certificate is checked "
+                    "whatever REDMINE_SSL_VERIFY says. If it comes from a "
+                    "private CA, set REQUESTS_CA_BUNDLE to a file with that CA "
+                    "and the public CAs: it replaces the default list."
+                ),
+                "code": "SSL_ERROR",
+            }
         logger.error(f"SSL error during {operation}: {e}")
         return {
             "error": (
