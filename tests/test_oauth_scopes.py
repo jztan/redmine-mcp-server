@@ -377,6 +377,7 @@ _FINANCE_WRITE = {
     "add_operations",
     "edit_operations",
     "delete_operations",
+    "approve_operations",
     "edit_accounts",
     "delete_accounts",
 }

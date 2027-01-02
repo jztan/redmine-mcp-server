@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `REDMINE_MCP_ALLOW_TOOLS` exposes every tool, and `SERVER_HOST` defaults to
   `127.0.0.1`
   ([#538](https://github.com/jztan/redmine-mcp-server/issues/538)).
+- Finance operations can be approved in the OAuth modes. With
+  `REDMINE_FINANCE_ENABLED=true` the server now also advertises
+  `approve_operations`. **Before upgrading, tick it on the Redmine OAuth
+  application**, or sign-in fails with `invalid_scope`; in `oauth` mode you can
+  leave it out with `REDMINE_MCP_SCOPES` instead. Clients need to sign in again
+  to get it ([#540](https://github.com/jztan/redmine-mcp-server/issues/540)).
 
 ## [2.29.0] - 2027-01-02
 ### Added
