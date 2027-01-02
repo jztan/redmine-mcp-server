@@ -22,6 +22,7 @@ listed:
 | `REDMINE_ORDERS_ENABLED` | RedmineUP Products | 2.2.7 |
 | `REDMINE_INVOICES_ENABLED` | RedmineUP Invoices PRO | 4.4.2 |
 | `REDMINE_FINANCE_ENABLED` | RedmineUP Finance PRO | 2.2.0 |
+| `REDMINE_HELPDESK_ENABLED`, `REDMINE_HELPDESK_TICKETS_ENABLED` | RedmineUP Helpdesk PRO | 4.3.1 |
 | `REDMINE_TAGS_ENABLED` | AlphaNodes additional_tags | 4.4.0 |
 | (wiki macro) | redmine_drawio | 1.5.5 |
 
@@ -30,11 +31,6 @@ Checklists Pro) and `REDMINE_DMSF_ENABLED` (DMSF) are written against the plugin
 API and covered by unit tests, but have never run against a real install. If you use
 either, a bug report with the raw JSON from the plugin endpoint is worth more than a
 description of what went wrong.
-
-`REDMINE_HELPDESK_ENABLED` (RedmineUP Helpdesk) is not in the table either: the
-sandboxes have no Helpdesk install. Its request and response shapes come from a
-Helpdesk 4.2.9 / Redmine 6.1.2 install, captured by the user who asked for the
-tool.
 
 Redmine distributions and forks such as Easy Redmine and Easy8 are not tested at all.
 They add and remove top-level fields relative to stock Redmine, so a tool may return
@@ -356,6 +352,8 @@ executing:
 - `manage_contact` (also requires `REDMINE_CRM_ENABLED=true`)
 - `manage_deal`, `manage_deal_category` (also require `REDMINE_DEALS_ENABLED=true`)
 - `manage_crm_note` (also requires `REDMINE_CRM_ENABLED=true` or `REDMINE_DEALS_ENABLED=true`)
+- `manage_invoice`, `manage_invoice_payment` (also require `REDMINE_INVOICES_ENABLED=true`)
+- `manage_finance_account`, `manage_finance_operation` (also require `REDMINE_FINANCE_ENABLED=true`)
 
 **`manage_issue_note` `edit` to blank text:** Redmine deletes a note whose text
 is cleared when the note carries no field changes, so an edit that would leave
@@ -396,12 +394,12 @@ REDMINE_MCP_ALLOW_TOOLS_FILE=/etc/redmine-mcp/allowed-tools.txt
 ```
 
 `REDMINE_MCP_ALLOW_TOOLS` takes precedence when it names at least one tool.
-Leaving both unset exposes every tool, as before; setting the variable to a
-value that names no tool at all (`""`, `","`) is a misconfiguration the
-server refuses to start on rather than guess about. An empty variable with
-`REDMINE_MCP_ALLOW_TOOLS_FILE` set falls through to the file, so a
-`docker-compose.yml` that renders an unset `${REDMINE_MCP_ALLOW_TOOLS}` as
-the empty string does not shadow it.
+An empty `REDMINE_MCP_ALLOW_TOOLS` counts as unset, because
+`docker-compose.yml` renders an unset `${REDMINE_MCP_ALLOW_TOOLS}` as the
+empty string. The server then reads `REDMINE_MCP_ALLOW_TOOLS_FILE`, and with
+neither set it **exposes every tool**. A value with only separators (`","`),
+or a file that names no tool, is a misconfiguration the server refuses to
+start on.
 
 Tools outside the list disappear from `tools/list` and `call_tool` refuses
 them with a `TOOL_NOT_ALLOWED` envelope. Enforcement is middleware, in the
@@ -499,7 +497,7 @@ This allows LLM consumers to distinguish trusted tool output from untrusted user
 
 - [SSL Certificate Configuration](../README.md#ssl-certificate-configuration) - Detailed configuration examples
 - [Troubleshooting Guide - SSL Errors](./troubleshooting.md#ssl-certificate-errors) - Common SSL issues and solutions
-- [Environment Variables](../README.md#environment-variables) - Complete configuration reference
+- [Environment Variables](../README.md#environment-variables-configuration) - Complete configuration reference
 
 ---
 
@@ -1356,6 +1354,7 @@ Search issues using text queries with support for pagination, field selection, a
 - `scope` (string, optional): Search scope. Default: `"all"`
   - Values: `"all"`, `"my_project"`, `"subprojects"`
 - `open_issues` (boolean, optional): Search only open issues. Default: `false`
+- `options` (object, optional): Extra Redmine Search API parameters, sent as given. A key here overrides the matching parameter above
 
 **Returns:**
 - By default: List of issue dictionaries
@@ -1705,7 +1704,7 @@ update_redmine_issue(
     },
     uploads=[
         {
-            "source_url": "http://localhost:3012/attachments/report-uuid",
+            "source_url": "https://files.example.com/reports/test-report.pdf",
             "filename": "test-report.pdf",
             "content_type": "application/pdf"
         }
@@ -2024,7 +2023,7 @@ manage_issue_category(action="delete", category_id=3, reassign_to_id=7)
 
 ## MCP Apps (Interactive Tools)
 
-Both views are self-contained HTML, so their `ui://` resources declare an
+All three views are self-contained HTML, so their `ui://` resources declare an
 empty Content Security Policy (`connectDomains: []`, `resourceDomains: []`)
 in `_meta.ui`. No widget `domain` is declared: its format is host-specific
 (Claude and ChatGPT use different schemes) and hosts fall back to their own
@@ -2288,11 +2287,11 @@ List trackers enabled for a specific project. Use this instead of `list_redmine_
 **Usage:**
 ```python
 # Discover which trackers a project accepts before creating an issue
-trackers = list_project_trackers(project_id="my-project")
+trackers = list_project_trackers(project_id=1)
 # [{"id": 1, "name": "Bug"}, {"id": 2, "name": "Feature"}]
 
 # Then create an issue with a valid tracker_id
-create_redmine_issue(project_id="my-project", subject="...", fields={"tracker_id": 1})
+create_redmine_issue(project_id=1, subject="...", fields={"tracker_id": 1})
 ```
 
 **Notes:**
@@ -2911,7 +2910,7 @@ This is the project's document store, not an attachment on something. To attach 
 # From a URL (chained from another MCP tool)
 upload_file(
     project_id="web",
-    source_url="http://localhost:3012/attachments/abc-123",
+    source_url="https://files.example.com/reports/abc-123",
     filename="report.pdf",
     description="Q2 report"
 )
@@ -3005,6 +3004,8 @@ Callers distinguish the two shapes via `uri_type`: `"http"` or `"file"`. Per the
 - Otherwise stdio mode is used and `file_path` is returned.
 - Port is resolved via `PUBLIC_PORT` → `SERVER_PORT` → `8000`.
 - Scheme (#252): `PUBLIC_SCHEME` when set; otherwise `https` is derived from `PUBLIC_PORT=443`, else `http`. The port is omitted from the URL when it is the scheme's default (80 for http, 443 for https), so TLS-terminating reverse proxies get `https://host/files/...` instead of the unusable `http://host:443/files/...`.
+
+**Errors:** `ATTACHMENT_UNAVAILABLE` when Redmine answers 404: the attachment does not exist, the caller may not view it, or its file is missing on the Redmine server.
 
 **Note (#110):** this tool returns its own MCP-proxy URL (HTTP mode) or local file path (stdio), so it is NOT affected by `REDMINE_PUBLIC_URL`. That env var rewrites `content_url` values returned by other tools (`get_redmine_issue.attachments[*].content_url`, `list_files`, etc.) from the internal Redmine origin to the configured public origin — see [`get_redmine_issue`](#get_redmine_issue).
 
@@ -3436,7 +3437,7 @@ manage_contact(action="remove_from_project", contact_id=42, project_id="support"
 **Notes:**
 - `list` and `get` are allowed in read-only mode; `create`, `update`, `delete`, `assign_to_project`, and `remove_from_project` are blocked when `REDMINE_MCP_READ_ONLY=true`. `delete` alone is also blocked when `REDMINE_MCP_DISABLE_DELETE=true`.
 - **Pagination metadata.** `total` is the `total_count` the contacts response carries alongside the collection itself, so it costs no extra request and a truncated read is visible without paging until an empty page comes back. The CRM plugin renders it: `app/views/contacts/index.api.rsb` wraps the array in `api_meta(:total_count => @contacts_count, :offset => @offset, :limit => @limit)` (confirmed on 4.4.5 Pro).
-- **`has_next` is measured, not guessed.** A further page exists when `offset + limit` is below the total, rather than when "the page came back full", so a collection whose size is an exact multiple of the page size is not reported as having one more page than it has. `list_redmine_issues` still infers `has_next` from a full page and can be wrong on that boundary.
+- **`has_next` is measured, not guessed.** A further page exists when `offset + limit` is below the total, rather than when "the page came back full", so a collection whose size is an exact multiple of the page size is not reported as having one more page than it has.
 - **`total` is `null` when no reported total measures the collection being paged.** Read it as "not reported", never as a number. Two cases produce it. A build that renders no `total_count` at all is one. The other is `search`: `ContactsController#index` counts with `@query.object_count`, which applies the query filters but *not* `params[:search]` -- `ContactQuery` registers no `search` filter -- while the rows come from `results_scope(:search => ...)`. The reported total therefore describes the collection before the search, so it is not offered as this page's total. Every other narrowing parameter this tool sends (`project_id`, `tags`, `assigned_to_id`, `author_id` and the Pro attribute filters) *is* a registered filter, so those narrow the count too and `total` stays exact. Whenever `total` is `null`, `has_next` falls back to the full-page inference rather than going `null` too, because a `null` is falsy and a caller testing it would stop mid-collection.
 - **What the other keys mean.** `count` is the contacts actually returned in this response. `limit` and `offset` are the window Redmine reports having applied, falling back to the requested values when it reports none, so `next_offset` lands on a real page boundary even if a build serves a smaller page than was asked for. `has_previous` and `previous_offset` follow `offset` alone and never depend on the total.
 - **PII handling:** contact `email`, `phone`, `address`, `birthday`, `website` are returned as-is to the caller; the module never logs them. Error messages reference only `contact_id`.
@@ -3887,9 +3888,9 @@ Return the MCP server's version, enabled-feature flags, and the identity of the 
 - `server_version` (string): the deployed package version (from `importlib.metadata`). The literal `"0.0.0+unknown"` when the package metadata is unavailable (rare; source-tree runs without an editable install).
 - `read_only_mode` (boolean): whether `REDMINE_MCP_READ_ONLY` is enabled. When `True`, all write tools refuse with the standard read-only error.
 - `delete_disabled` (boolean): whether `REDMINE_MCP_DISABLE_DELETE` is enabled. When `True`, deletes refuse with `code: "DELETE_DISABLED"` (see [No-Delete Mode](#no-delete-mode)).
-- `auth_mode` (string): `"oauth"` or `"legacy"`.
+- `auth_mode` (string): `"legacy"`, `"legacy-per-user"`, `"oauth"`, `"oauth-proxy"`, `"api-key-login"` or `"trusted-header"`.
 - `current_user` (dict or null): `{id, login, name}` for the Redmine user this call runs as: the configured account in `legacy` mode, the caller in the per-user modes. `null` when the server cannot reach Redmine (check `/health` for connectivity status). Use this to confirm who `assigned_to_id="me"` resolves to, which matters when a shared or robot API key is in use.
-- `plugin_flags` (dict): which plugin-gated tool families are enabled. Keys: `agile`, `checklists`, `products`, `orders`, `crm`, `deals`, `dmsf`, `helpdesk`, `helpdesk_tickets`, `tags`, plus one per family registered by an [extension](extensions.md). `True` means the family's tools are listed and routable and will reach the underlying plugin endpoints (for `tags`, that `get_redmine_issue` returns a `tags` array); `False` means they are hidden from `tools/list` (calling them by name returns "Unknown tool"), except for `agile` and `tags`, which only add fields to core tools and are never hidden (for `tags`, the field is simply omitted).
+- `plugin_flags` (dict): which plugin-gated tool families are enabled. Keys: `agile`, `checklists`, `products`, `orders`, `crm`, `deals`, `dmsf`, `helpdesk`, `helpdesk_tickets`, `invoices`, `finance`, `tags`, plus one per family registered by an [extension](extensions.md). `True` means the family's tools are listed and routable and will reach the underlying plugin endpoints (for `tags`, that `get_redmine_issue` returns a `tags` array); `False` means they are hidden from `tools/list` (calling them by name returns "Unknown tool"), except for `agile` and `tags`, which only add fields to core tools and are never hidden (for `tags`, the field is simply omitted).
 - `text_formatting` (string): the markup Redmine renders notes, descriptions, wiki pages and news with: `textile`, `markdown`, `common_mark`, `none`, or `unknown` when it could not be determined. With `unknown`, write plain text. The text-writing tools' descriptions carry the matching syntax rules.
 - `text_formatting_source` (string): `env` (set by `REDMINE_TEXT_FORMATTING`), `detected` (read once from an issue page), or `unknown`.
 - `scope_hint` (string, present only when it applies): in the `oauth` and `oauth-proxy` modes, when the token holds only Redmine's default scopes (`view_project`, `search_project`, `view_members`). A client that requests no scopes gets exactly those and sees only a few tools; the hint says to configure the client to request the scopes in `scopes_supported` and sign in again. The same sentence is added to the `hint` of an `INSUFFICIENT_SCOPE` error.
@@ -3918,6 +3919,6 @@ The response intentionally excludes credentials, internal hostnames, file-system
 
 **When to call:**
 - Before re-probing a recently-shipped fix to confirm the deployment has caught up.
-- Before relying on a plugin-gated tool (`manage_contact`, `manage_product`, `manage_document`, `get_checklist`, etc.) — `plugin_flags` tells you whether the call will succeed or return "feature disabled".
+- Before relying on a plugin-gated tool (`manage_contact`, `manage_product`, `manage_document`, `get_checklist`, etc.): `plugin_flags` tells you whether the tool is available.
 - Before adapting to `auth_mode` if your caller has different code paths for OAuth vs legacy.
 - When `list_redmine_issues(assigned_to_id="me")` returns unexpectedly empty results: `current_user` shows the identity the call runs as, which in `legacy` mode may be a shared or robot account rather than the human operator.

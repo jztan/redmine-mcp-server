@@ -47,6 +47,7 @@ sequenceDiagram
 | `legacy-per-user` | any | each user | every user sets their key in the client config | no scopes |
 | `oauth` | 6.1+ (Doorkeeper) | each user | client config | granted by a Redmine admin and consented per grant |
 | `oauth-proxy` | 6.1+ (Doorkeeper) | each user | none (DCR) | granted by a Redmine admin and consented per grant |
+| `trusted-header` | any | each user | none (behind an authenticating proxy) | no scopes |
 | **`api-key-login`** | **any, including Easy Redmine** | **each user** | **none (DCR)** | **a narrowing the client asks for, not Redmine permissions** |
 
 Use `api-key-login` when you distribute one MCP configuration to many people (a
