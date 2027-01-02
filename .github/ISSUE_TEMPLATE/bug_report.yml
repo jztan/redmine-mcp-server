@@ -51,7 +51,7 @@ body:
     attributes:
       label: Version
       description: redmine-mcp-server version (run `pip show redmine-mcp-server`)
-      placeholder: "0.8.0"
+      placeholder: "2.29.0"
     validations:
       required: true
 

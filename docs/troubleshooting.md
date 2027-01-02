@@ -368,7 +368,7 @@ A 403, 5xx, timeout, or connection error during the check never produces this me
 
 **Cause:** the client requested no scopes, so Redmine granted its default scopes (its public permissions).
 
-**Solution:** configure the client to request the scopes this server lists in `scopes_supported` (from `/.well-known/oauth-protected-resource`), then disconnect and sign in again. In `oauth-proxy` mode the Redmine OAuth application must allow every scope the client requests.
+**Solution:** configure the client to request the scopes this server lists in `scopes_supported` (from `/.well-known/oauth-protected-resource/mcp`), then disconnect and sign in again. In `oauth-proxy` mode the Redmine OAuth application must allow every scope the client requests.
 
 ### Permission Denied Errors
 
@@ -596,6 +596,7 @@ REDMINE_PUBLIC_URL=https://example.com/redmine
    - A failure is retried for the same user after 10 minutes, but a connected client keeps the tool descriptions it already listed until it lists tools again
    - Confirmed against the official Redmine 4.2, 5.1, 6.1 and 7.0 images: an `X-Redmine-API-Key` header (`legacy`, `legacy-per-user`, `api-key-login`) and Basic auth both load the issue page and detect Textile, Markdown and CommonMark correctly; with `none` Redmine shows no toolbar, so set `REDMINE_TEXT_FORMATTING=none` explicitly. OAuth Bearer tokens (`oauth`, `oauth-proxy`, Redmine 6.1+) go through the same Redmine auth path but were not tested end to end
 
+### Agile Fields Missing
 
 **Symptoms:**
 - `story_points`, `agile_sprint_id`, `agile_position` not present in `get_redmine_issue` response even though `REDMINE_AGILE_ENABLED=true`
@@ -865,23 +866,6 @@ Compare `server_version` against the release / commit you expect. If they don't 
 
 ## Debug & Logging
 
-### Enable Debug Mode
-
-**For Source Installation:**
-
-Edit `src/redmine_mcp_server/main.py`:
-```python
-# Set debug mode
-mcp.settings.debug = True
-```
-
-**For Docker Deployment:**
-
-Add to `.env.docker`:
-```bash
-DEBUG=true
-```
-
 ### View Server Logs
 
 **Local Deployment:**
@@ -900,15 +884,6 @@ docker logs -f <container-id>
 ```
 
 ### Common Error Messages
-
-#### "redmine client not initialized"
-
-**Cause:** Environment variables not loaded or invalid credentials
-
-**Solution:**
-1. Check `.env` file exists and has correct values
-2. Verify credentials are valid
-3. Ensure `REDMINE_URL` is set
 
 #### "File not found or expired"
 
@@ -1026,16 +1001,15 @@ If an OAuth-mode regression is impacting users and a fix is not immediate, fall 
 
 Legacy mode is preserved across versions and behaves identically to pre-OAuth deployments. Clients lose per-user scoping but regain availability.
 
-If a legacy API key isn't available, revert to the previous application version via standard release rollback procedures (`RELEASE_SOP.md`).
+If a legacy API key isn't available, go back to the previous version of the server.
 
 ### Symptom: clients fetching `/.well-known/oauth-protected-resource` (without `/mcp`) get 404
 
 The v2.1+ release dropped several discovery path aliases. Only these paths remain:
 
 - `GET /.well-known/oauth-protected-resource/mcp` (canonical RFC 9728 §3.1 suffix-scoped form, mounted by `RemoteAuthProvider`)
-- `GET /.well-known/oauth-authorization-server/mcp` (path-scoped RFC 8414 form, mirrors Redmine's Doorkeeper AS metadata in direct OAuth mode)
-
-In `REDMINE_AUTH_MODE=oauth-proxy`, the authorization-server metadata describes FastMCP's OAuthProxy endpoints instead.
+- `GET /.well-known/oauth-authorization-server/mcp` (`oauth` mode: path-scoped RFC 8414 form, mirrors Redmine's Doorkeeper AS metadata)
+- `GET /.well-known/oauth-authorization-server` (`oauth-proxy` mode: describes this server's own OAuth endpoints; the `/mcp` form returns 404 there)
 
 Clients should follow `WWW-Authenticate: Bearer resource_metadata="..."` headers from 401 responses (RFC 9728 §5.3) rather than guessing paths. If a client hardcodes the dropped variants, update the client; we don't plan to restore aliases.
 

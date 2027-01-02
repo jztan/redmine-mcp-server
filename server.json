@@ -18,6 +18,12 @@
       },
       "environmentVariables": [
         {
+          "description": "Serve MCP over stdin/stdout, as the transport above declares (the server defaults to http)",
+          "format": "string",
+          "value": "stdio",
+          "name": "REDMINE_MCP_TRANSPORT"
+        },
+        {
           "description": "URL of your Redmine server (e.g., https://your-redmine-server.com)",
           "isRequired": true,
           "format": "string",
@@ -41,9 +47,9 @@
           "name": "REDMINE_API_KEY"
         },
         {
-          "description": "Host address for the MCP server (default: 0.0.0.0)",
+          "description": "Host address for the MCP server (default: 127.0.0.1)",
           "format": "string",
-          "default": "0.0.0.0",
+          "default": "127.0.0.1",
           "name": "SERVER_HOST"
         },
         {
@@ -53,9 +59,8 @@
           "name": "SERVER_PORT"
         },
         {
-          "description": "Public hostname for file download URLs (default: localhost)",
+          "description": "Public hostname for file download URLs (HTTP transport only; unset by default)",
           "format": "string",
-          "default": "localhost",
           "name": "PUBLIC_HOST"
         },
         {

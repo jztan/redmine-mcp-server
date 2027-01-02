@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed attachment download no longer leaves an empty folder or part of the
   file in `ATTACHMENTS_DIR`
   ([#536](https://github.com/jztan/redmine-mcp-server/issues/536)).
+- MCP Registry clients start the server over stdio, as `server.json` declares.
+  The entry did not set `REDMINE_MCP_TRANSPORT=stdio`, so they got an HTTP
+  server instead
+  ([#538](https://github.com/jztan/redmine-mcp-server/issues/538)).
+- Corrected the docs where they did not match the code. An empty
+  `REDMINE_MCP_ALLOW_TOOLS` exposes every tool, and `SERVER_HOST` defaults to
+  `127.0.0.1`
+  ([#538](https://github.com/jztan/redmine-mcp-server/issues/538)).
 
 ## [2.29.0] - 2027-01-02
 ### Added

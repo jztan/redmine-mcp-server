@@ -89,10 +89,12 @@ REDMINE_API_KEY=your_api_key
 # REDMINE_PASSWORD=your_password
 
 # Server configuration (optional, defaults shown)
-SERVER_HOST=0.0.0.0
+# Set SERVER_HOST=0.0.0.0 to accept connections from other machines
+SERVER_HOST=127.0.0.1
 SERVER_PORT=8000
 
-# Public URL for file serving (optional)
+# Public URL for file serving (optional; without PUBLIC_HOST, downloads
+# return a local file path instead of a URL)
 PUBLIC_HOST=localhost
 PUBLIC_PORT=8000
 
@@ -149,16 +151,19 @@ The server runs on `http://localhost:8000` with the MCP endpoint at `/mcp`, heal
 | `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS` | No | loopback only | `oauth-proxy` and `api-key-login` client redirect-URI allowlist (glob patterns, comma/space separated). Unset = `http://localhost:*` and `http://127.0.0.1:*`; `*` = allow any |
 | `REDMINE_MCP_ACCESS_TOKEN_EXPIRY_SECONDS` | No | Redmine's `expires_in` (2h) | `oauth-proxy` only. Lifetime of the access token the proxy issues to clients. Raise it (e.g. `604800`) so clients rarely refresh; the upstream Redmine token is still refreshed server-side. Unset or `0` mirrors Redmine |
 | `HEALTH_INTROSPECTION_TTL_SECONDS` | No | `30` | TTL (seconds) for the `/health` Doorkeeper introspection probe cache. Set to `0` to disable caching. |
-| `SERVER_HOST` | No | `0.0.0.0` | Host/IP the MCP server binds to |
+| `SERVER_HOST` | No | `127.0.0.1` | Host/IP the MCP server binds to. The Docker image sets `0.0.0.0` |
 | `SERVER_PORT` | No | `8000` | Port the MCP server listens on |
 | `REDMINE_MCP_TRANSPORT` | No | `http` | `http` serves MCP at `/mcp`. `stdio` serves it over stdin/stdout to a client that starts the server itself, with no port and no bridge; `legacy` mode only. Any other value refuses to start ([details](#stdio-transport)) |
-| `PUBLIC_HOST` | No | `localhost` | Hostname used when generating download URLs |
+| `PUBLIC_HOST` | No | – | Hostname used when generating download and upload URLs. When unset, a `SERVER_HOST` other than a loopback or bind-all address is used; otherwise downloads return a local file path and `create_upload_ticket` is not listed |
 | `PUBLIC_PORT` | No | `8000` | Public port used for download URLs |
 | `PUBLIC_SCHEME` | No | derived | Scheme for download URLs (`http` or `https`). When unset, `https` is derived from `PUBLIC_PORT=443`, otherwise `http`. Set explicitly for TLS on a nonstandard port. Default ports (80/443) are omitted from generated URLs. |
 | `REDMINE_PUBLIC_URL` | No | – | Publicly-reachable URL of your Redmine instance. When set, `content_url` values returned on attachments are rewritten from `REDMINE_URL`'s origin to this one (preserving path/query/fragment and any reverse-proxy subpath). Useful when `REDMINE_URL` is the internal container hostname unreachable from MCP clients. When unset, the raw URL Redmine echoes back is returned. |
 | `ATTACHMENTS_DIR` | No | `./attachments` | Directory for downloaded attachments |
 | `ATTACHMENT_MAX_DOWNLOAD_BYTES` | No | `209715200` (200 MB) | Cap applied to every `get_redmine_attachment` download regardless of content type. Exceeding the cap aborts the download mid-stream and deletes the partial file. |
 | `REDMINE_MCP_UPLOAD_FILE_ROOTS` | No | – | Extra directories allowed as `file_path` upload sources (OS path separator-separated). `ATTACHMENTS_DIR` is always allowed. Unset restricts uploads to `ATTACHMENTS_DIR` only. |
+| `REDMINE_MCP_UPLOAD_TICKET_MINUTES` | No | `15` | Minutes an upload ticket from `create_upload_ticket` and its staged file stay valid |
+| `REDMINE_MCP_UPLOAD_MAX_BYTES` | No | `52428800` (50 MiB) | Size cap for one file uploaded with a ticket |
+| `REDMINE_MCP_CONTENT_BASE64_MAX_BYTES` | No | the normal upload cap | Lower cap for files passed as `content_base64` |
 | `AUTO_CLEANUP_ENABLED` | No | `true` | Toggle automatic cleanup of expired attachments |
 | `CLEANUP_INTERVAL_MINUTES` | No | `10` | Interval for cleanup task (also deletes expired OAuth state in `oauth-proxy` and `api-key-login` modes) |
 | `ATTACHMENT_EXPIRES_MINUTES` | No | `60` | Expiry window for generated download URLs |
@@ -174,12 +179,12 @@ The server runs on `http://localhost:8000` with the MCP endpoint at `/mcp`, heal
 | `REDMINE_MCP_READ_ONLY` | No | `false` | Block all write operations (create/update/delete) when set to `true` |
 | `REDMINE_MCP_DISABLE_DELETE` | No | `false` | Block only deletes when set to `true`: the delete tools and every `delete` action of a `manage_X` tool. Reads, creates and updates still work. `REDMINE_MCP_READ_ONLY` wins when both are set ([details](docs/tool-reference.md#no-delete-mode)) |
 | `REDMINE_MCP_REQUIRE_LAST_SEEN_JOURNAL_ID` | No | `false` | Require `last_seen_journal_id` on `update_redmine_issue` once an issue has journal entries, refusing writes without it (`STALE_JOURNAL`). Note that the triage board changes status without this parameter, so turning the flag on breaks card moves. |
-| `REDMINE_MCP_ALLOW_TOOLS` | No | – | Expose only these tools (comma-separated names). Unset exposes all; set but naming no tool refuses to start. Narrows the surface only: a listed tool whose plugin flag is off stays hidden. Whole tools, so per-action control on `manage_X` remains `REDMINE_MCP_READ_ONLY`'s job. Names matching no tool are warned about at startup ([details](docs/tool-reference.md#tool-allow-list)) |
+| `REDMINE_MCP_ALLOW_TOOLS` | No | – | Expose only these tools (comma-separated names). Unset or empty exposes all; a value with only separators (`,`) refuses to start. Narrows the surface only: a listed tool whose plugin flag is off stays hidden. Whole tools, so per-action control on `manage_X` remains `REDMINE_MCP_READ_ONLY`'s job. Names matching no tool are warned about at startup ([details](docs/tool-reference.md#tool-allow-list)) |
 | `REDMINE_MCP_ALLOW_TOOLS_FILE` | No | – | Path to a file with one allowed tool name per line (`#` starts a comment). Used when `REDMINE_MCP_ALLOW_TOOLS` is unset or empty |
 | `REDMINE_MCP_EXTENSIONS` | No | – | Python modules to import at startup so they can register tools for an in-house Redmine plugin (comma- or whitespace-separated, imported in order). Unset means none. A module that fails to import, or that claims a family or tool name already taken, stops the server ([details](docs/extensions.md)) |
 | `REDMINE_OAUTH_SCOPE_ENFORCEMENT` | No | `on` | OAuth modes and `api-key-login` only: deny tool calls whose access token lacks the tool's Redmine permission scopes, and filter `tools/list` accordingly. Set to `off` temporarily while re-consenting older tokens ([details](docs/oauth-setup.md#scope-enforcement)) |
-| `REDMINE_OAUTH_DISCOVERY_AS` | No | `redmine` | OAuth modes only: which authorization server discovery advertises. `redmine` names your Redmine; `self` advertises this server (issuer = `REDMINE_MCP_BASE_URL`) and serves RFC 8414 metadata at its own canonical well-known location, which clients that probe there need, Cursor among them ([details](docs/oauth-setup.md#cursor-and-self-as-discovery)) |
-| `REDMINE_MCP_SCOPES` | No | – | OAuth modes and `api-key-login` only: advertise a subset of scopes in discovery, matching the permissions your Redmine OAuth Application actually enables. Avoids `invalid_scope` at consent when a client requests the full advertised list. In `api-key-login` it only narrows the scopes this server offers |
+| `REDMINE_OAUTH_DISCOVERY_AS` | No | `redmine` | `oauth` mode only: which authorization server discovery advertises. `redmine` names your Redmine; `self` advertises this server (issuer = `REDMINE_MCP_BASE_URL`) and serves RFC 8414 metadata at its own canonical well-known location, which clients that probe there need, Cursor among them ([details](docs/oauth-setup.md#cursor-and-self-as-discovery)) |
+| `REDMINE_MCP_SCOPES` | No | – | `oauth` and `api-key-login` modes only: advertise a subset of scopes in discovery, matching the permissions your Redmine OAuth Application actually enables. Avoids `invalid_scope` at consent when a client requests the full advertised list. In `api-key-login` it only narrows the scopes this server offers |
 | `REDMINE_AGILE_ENABLED` | No | `false` | Enable RedmineUP Agile plugin support: `get_redmine_issue` returns `story_points`, `agile_sprint_id`, `agile_position`; `update_redmine_issue` accepts `story_points` |
 | `REDMINE_CHECKLISTS_ENABLED` | No | `false` | Enable RedmineUP Checklists plugin support: `get_checklist`, `create_checklist_item`, `update_checklist_item` (requires Checklists Pro plugin) |
 | `REDMINE_PRODUCTS_ENABLED` | No | `false` | Enable RedmineUP Products plugin support: `manage_product` (action=list/get/create/update) |
@@ -195,8 +200,8 @@ The server runs on `http://localhost:8000` with the MCP endpoint at `/mcp`, heal
 | `REDMINE_INVOICES_ENABLED` | No | `false` | Enable RedmineUP Invoices support: `manage_invoice` and `manage_invoice_payment`. In OAuth mode it also advertises `view_invoices`, `add_invoices`, `edit_invoices`, `delete_invoices` and `edit_invoice_payments` |
 | `REDMINE_FINANCE_ENABLED` | No | `false` | Enable RedmineUP Finance support: `manage_finance_account` and `manage_finance_operation`. In OAuth mode it also advertises `view_finances`, `add_operations`, `edit_operations`, `delete_operations`, `edit_accounts` and `delete_accounts` |
 | `REDMINE_TAGS_ENABLED` | No | `false` | Enable AlphaNodes additional_tags plugin support: `get_redmine_issue` returns a `tags` array, `create_redmine_issue`/`update_redmine_issue` accept a `tag_list`, and `list_redmine_issues` accepts a `tags` key in `filters`. Requires the `additional_tags` plugin and the `view_issue_tags` / `create_issue_tags` / `edit_issue_tags` permissions on the Redmine server. |
-| `REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS` | No | `false` | Enable one retry for issue creation by filling missing required custom fields |
-| `REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS` | No | `{}` | JSON object mapping required custom field names to fallback values used when creating issues |
+| `REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS` | No | `false` | Enable one retry of an issue create or update by filling missing required custom fields |
+| `REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS` | No | `{}` | JSON object mapping required custom field names to fallback values used when creating or updating issues |
 | `REDMINE_MCP_FETCH_ALLOWED_HOSTS` | No | – | Hosts `source_url` may download from. Unset allows any public host; a comma-separated list allows only those hostnames (exact match, case ignored, checked on every redirect); `none` turns `source_url` off. A listed host must still resolve to a public address. |
 | `REDMINE_ALLOW_PRIVATE_FETCH_URLS` | No | `false` | **Warning:** disables all SSRF protection for attachment fetching. Never set to `true` in production. |
 
@@ -208,7 +213,7 @@ The server runs on `http://localhost:8000` with the MCP endpoint at `/mcp`, heal
 *‖ Required when `REDMINE_AUTH_MODE=trusted-header`.*
 Secret values can also be supplied with Docker/Kubernetes-style file variables: `REDMINE_INTROSPECT_CLIENT_SECRET_FILE`, `REDMINE_MCP_JWT_SIGNING_KEY_FILE`, and `REDMINE_OAUTH_CLIENT_SECRET_FILE`.
 
-When `REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS=true`, `create_redmine_issue` retries once on relevant custom-field validation errors (for example `<Field Name> cannot be blank` or `<Field Name> is not included in the list`) and fills values only from:
+When `REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS=true`, `create_redmine_issue` and `update_redmine_issue` retry once on relevant custom-field validation errors (for example `<Field Name> cannot be blank` or `<Field Name> is not included in the list`) and fill values only from:
 - the Redmine custom field `default_value`, or
 - `REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS`
 
@@ -389,11 +394,11 @@ Use `.vscode/mcp.json` (workspace file) or the user profile `mcp.json`. The work
     "redmine": {
       "type": "http",
       "url": "https://your-host/mcp",
-      "headers": { "X-Redmine-API-Key": "${input:rmKey}" },
-      "inputs": [{ "id": "rmKey", "type": "promptString",
-                   "description": "Redmine API key", "password": true }]
+      "headers": { "X-Redmine-API-Key": "${input:rmKey}" }
     }
-  }
+  },
+  "inputs": [{ "id": "rmKey", "type": "promptString",
+               "description": "Redmine API key", "password": true }]
 }
 ```
 
@@ -691,13 +696,13 @@ curl http://localhost:8000/health
 
 ## Supported Redmine Plugins
 
-The server works against a stock Redmine instance. Six optional plugins add
-more, shown as nine rows below because Products' orders, CRM's deals and
+The server works against a stock Redmine instance. Nine optional plugins add
+more, shown as twelve rows below because Products' orders, CRM's deals and
 Helpdesk's tickets carry their own flags. To
 use one, install it on your Redmine server and set the matching env var.
 Skipping a plugin costs you only that plugin's features.
 
-Plugin tools appear in the client's tool list only when their env var is set; with the flag off they are not registered on the MCP surface at all.
+Plugin tools appear in the client's tool list only when their env var is set; with the flag off they are hidden and cannot be called.
 
 | Plugin | Vendor | Env var | What it adds |
 |---|---|---|---|
@@ -715,9 +720,7 @@ Plugin tools appear in the client's tool list only when their env var is set; wi
 | [Additional Tags](https://github.com/alphanodes/additional_tags) | AlphaNodes (open source) | `REDMINE_TAGS_ENABLED` | `get_redmine_issue` returns a `tags` array; `create_redmine_issue` / `update_redmine_issue` accept `tag_list`; `list_redmine_issues` filters by `tags` |
 
 Agile and Additional Tags add fields to tools you already have, so they
-register no new tools. The other eight bring their own, which appear in
-`tools/list` either way but return a feature-disabled error until you set the
-flag. Tags also needs the `view_issue_tags`, `create_issue_tags`, and
+register no new tools. The other ten rows bring their own. Tags also needs the `view_issue_tags`, `create_issue_tags`, and
 `edit_issue_tags` permissions on the Redmine server.
 
 Tools for a Redmine plugin written in house can be added from a separate package without forking this server; see [Extensions](docs/extensions.md).
@@ -804,7 +807,7 @@ These tools require only a Redmine instance and credentials, with no extra plugi
 - **Gantt** (1 tool)
   - [`get_gantt_chart`](docs/tool-reference.md#get_gantt_chart) - Retrieve project timeline data: issues with dates, dependencies, and milestones
 
-- **Interactive Apps** (4 tools): render live UI in the chat via the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps) (requires a client that supports it)
+- **Interactive Apps** (6 tools): render live UI in the chat via the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps) (requires a client that supports it)
   - [`show_triage_board`](docs/tool-reference.md#show_triage_board) - Render a project's issues as an interactive Kanban board grouped by status, with drag-to-change-status write-back
   - [`get_triage_board_data`](docs/tool-reference.md#get_triage_board_data) - Board data source backing the board's Refresh action
   - [`show_project_dashboard`](docs/tool-reference.md#show_project_dashboard) - Render a live project snapshot (open/closed, overdue, due this week, open-by-priority, recent activity) as an interactive dashboard, with click-through drill-ins to matching issue lists
@@ -900,8 +903,7 @@ docker run -p 8000:8000 --env-file .env.docker ghcr.io/jztan/redmine-mcp-server:
 ```
 
 Pin to an exact version (e.g. `ghcr.io/jztan/redmine-mcp-server:2.2.0`) or track a
-minor series (e.g. `:2.2`). Published images are available starting from the next
-release.
+minor series (e.g. `:2.2`).
 
 ### Production Deployment
 

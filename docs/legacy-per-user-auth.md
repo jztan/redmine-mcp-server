@@ -198,8 +198,10 @@ configuration.
 When the server starts in `legacy-per-user` mode it emits a prominent warning:
 
 ```
-WARNING: legacy-per-user mode active. API keys travel in request headers.
-Ensure end-to-end TLS and firewall the app port (default 8000).
+legacy-per-user auth is ACTIVE: per-user Redmine API keys travel in the
+X-Redmine-API-Key request header. Ensure end-to-end TLS, firewall the app
+port, keep headers out of upstream logs, and prefer dedicated
+limited-permission Redmine accounts.
 ```
 
 This is expected and intentional. It is a reminder that the security contract is an

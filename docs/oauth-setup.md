@@ -192,10 +192,11 @@ In both `oauth` and `oauth-proxy` modes the server exposes the OAuth2 metadata a
 | Endpoint | Standard | Purpose |
 |----------|----------|---------|
 | `/.well-known/oauth-protected-resource/mcp` | RFC 9728 §3.1 | Tells clients where to find the authorization server (mounted by FastMCP `RemoteAuthProvider`) |
-| `/.well-known/oauth-authorization-server/mcp` | RFC 8414 | Advertises Redmine's Doorkeeper OAuth endpoints, scoped to this MCP resource |
+| `/.well-known/oauth-authorization-server/mcp` | RFC 8414 | `oauth` mode: advertises Redmine's Doorkeeper OAuth endpoints, scoped to this MCP resource |
+| `/.well-known/oauth-authorization-server` | RFC 8414 | `oauth-proxy` mode: advertises this server's own OAuth endpoints (the `/mcp` form returns 404) |
 | `POST /revoke` | RFC 7009 | Revokes an OAuth2 token (proxies to Redmine's `/oauth/revoke`) |
 
-Redmine uses the [Doorkeeper](https://github.com/doorkeeper-gem/doorkeeper) gem for OAuth2 but does not serve the RFC 8414 discovery document itself. This server serves path-scoped metadata on Redmine's behalf, pointing to Redmine's real `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke` endpoints.
+Redmine uses the [Doorkeeper](https://github.com/doorkeeper-gem/doorkeeper) gem for OAuth2 but does not serve the RFC 8414 discovery document itself. In `oauth` mode this server serves path-scoped metadata on Redmine's behalf, pointing to Redmine's real `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke` endpoints.
 
 ## Step 5: Connect Your MCP Client
 
@@ -323,6 +324,7 @@ Notes:
   `notes` / `private_notes`, and no `uploads`, `description_edits` or
   `description_upload_id`) requires `add_issue_notes` instead of
   `edit_issues`, mirroring Redmine's own note-adding permission.
+- A `time_entry` on `update_redmine_issue` needs `log_time` as well.
 - Making a note private needs `set_notes_private` as well: `private_notes:
   true` on `update_redmine_issue`, or any `private_notes` value on a
   `manage_issue_note` edit.
@@ -375,9 +377,10 @@ MCP tool uses (for example `view_gantt`, `edit_own_time_entries`)
 are not in that set and are rejected at boot; leave them out of
 `REDMINE_MCP_SCOPES`. The boot error lists the full set of accepted scopes.
 
-Note: `REDMINE_OAUTH_DISCOVERY_AS` and `REDMINE_MCP_SCOPES` apply to `oauth`
-mode only and are ignored in `oauth-proxy` mode, where this server is the
-authorization-server gateway.
+Note: `REDMINE_OAUTH_DISCOVERY_AS` applies to `oauth` mode only.
+`REDMINE_MCP_SCOPES` applies to `oauth` and `api-key-login` modes. Both are
+ignored in `oauth-proxy` mode, where this server is the authorization-server
+gateway.
 
 The `oauth-proxy` mode is a different model (this server proxies authorize and
 token and issues its own client registrations); it is the alternative when you
@@ -398,7 +401,7 @@ want a full authorization-server gateway rather than direct-to-Redmine consent.
 | Every MCP call returns 401 | Introspection client not authorized to introspect tokens of other apps | Re-check Step 2b's `allow_token_introspection` block in `30-redmine.rb`. Confirm the introspection client is **Confidential: Yes**. |
 | `/health` returns `status: "degraded"` | Introspection endpoint unreachable | Check `REDMINE_URL`, introspection credentials, and Doorkeeper's `allow_token_introspection` setting |
 | Server fails to start: "Missing env var(s): REDMINE_INTROSPECT_CLIENT_ID..." | OAuth mode requires introspection creds | Register the introspection client per Step 2, set `REDMINE_INTROSPECT_CLIENT_ID` / `_SECRET` |
-| Discovery endpoints 404 | Not in OAuth mode, or hitting wrong path | Ensure `REDMINE_AUTH_MODE=oauth`. Note: the canonical paths are `/.well-known/oauth-protected-resource/mcp` (suffix-scoped per RFC 9728 §3.1) and `/.well-known/oauth-authorization-server/mcp` |
+| Discovery endpoints 404 | Not in OAuth mode, or hitting wrong path | Ensure `REDMINE_AUTH_MODE` is `oauth` or `oauth-proxy`. Note: the canonical paths are `/.well-known/oauth-protected-resource/mcp` (suffix-scoped per RFC 9728 §3.1) and `/.well-known/oauth-authorization-server/mcp` (in `oauth-proxy` mode, `/.well-known/oauth-authorization-server`) |
 | Token works in Redmine but not MCP | Wrong `REDMINE_URL` | In Docker, use internal hostname (e.g., `http://redmine:3000`) |
 | "Applications" menu missing | Redmine too old | Requires Redmine 6.1+ |
 

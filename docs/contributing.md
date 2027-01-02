@@ -94,7 +94,7 @@ Tools live under `src/redmine_mcp_server/tools/`, one file per Redmine resource;
 | `tools/crm_queries.py` | RedmineUP CRM saved queries (1 tool, gated on either CRM flag) |
 | `tools/deals.py` | RedmineUP CRM deals, deal statuses, deal categories, deal product lines (4 tools, gated) |
 | `tools/documents.py` | DMSF plugin documents (1 tool with list/get/create/update actions, gated) |
-| `tools/helpdesk.py` | RedmineUP Helpdesk plugin email replies (1 tool, gated) |
+| `tools/helpdesk.py` | RedmineUP Helpdesk plugin email replies and ticket contacts (2 tools, gated) |
 | `tools/invoices.py` | RedmineUP Invoices plugin invoices and their payments (2 tools, gated) |
 | `tools/finance.py` | RedmineUP Finance plugin accounts and operations (2 tools, gated) |
 | `tools/meta.py` | Server introspection: `get_mcp_server_info` (1 tool, always available) |
@@ -118,7 +118,7 @@ Cross-cutting utilities live as flat private modules:
 | `_serialization.py` | `wrap_insecure_content`, `_safe_isoformat`, `_iter_capped`, `_named_ref`, `_coerce_json_safe`, `_normalize_csv_list` |
 | `_env.py` | Environment accessors: read-only / plugin flags (`_is_read_only_mode`, `_is_*_enabled`), secret resolution with Docker/Kubernetes `*_FILE` support (`get_secret`, `get_required`, `get_required_secret`), `require_introspection_credentials`, `get_allowed_client_redirect_uris` (oauth-proxy redirect-URI allowlist), `get_health_introspection_ttl_seconds`, `get_oauth_proxy_access_token_expiry_seconds` (oauth-proxy client token lifetime), `get_extension_modules` (parses `REDMINE_MCP_EXTENSIONS`), `get_transport` (parses `REDMINE_MCP_TRANSPORT`) |
 | `_custom_fields.py` | Custom-field parsing, autofill, and update coercion |
-| `_ssrf.py` | SSRF protection for `upload_file`'s `source_url` |
+| `_ssrf.py` | SSRF protection for every `source_url` upload (`upload_file`, issues and wiki pages) |
 | `_cleanup.py` | Background cleanup task |
 | `_http_routes.py` | Starlette routes (`/health` with a Doorkeeper introspection probe in `oauth` / `oauth-proxy` modes, a reachability probe in `legacy-per-user` / `api-key-login` modes, and a Redmine credential probe in legacy mode, `/files/{id}`, `/uploads/{id}`, `/cleanup/status`) |
 | `_plugin_rest.py` | Raw REST helpers for plugins python-redmine has no resource for: `plugin_request`, `as_dict`, and `resolve_project` (validates the project is active and has the plugin's module) |
@@ -130,6 +130,17 @@ Cross-cutting utilities live as flat private modules:
 | `_api_key_login_routes.py` | `api-key-login` mode: the `GET`/`POST /login` page that collects a user's API key, its browser-binding cookie, and the login rate limit. |
 | `_trusted_header.py` | `trusted-header` mode: reads the Redmine login from the proxy's header (or resolves an email address to a login), and confirms at startup and once per request that `REDMINE_API_KEY` belongs to an administrator. |
 | `_mount.py` | Public base-URL helpers (`mcp_base_url`, `mcp_path_for_http_app`, `mcp_mount_prefix`) for serving the authenticated app behind `REDMINE_MCP_BASE_URL`. |
+| `_per_user.py` | `legacy-per-user` mode: reads and checks the per-request API key from the `X-Redmine-API-Key` header. |
+| `_scope_middleware.py` | FastMCP middleware that enforces per-tool OAuth scopes. |
+| `_tool_allow_list.py` | Limits the exposed tools to `REDMINE_MCP_ALLOW_TOOLS`. |
+| `_delete_guard_middleware.py` | Refuses update payloads that delete, under `REDMINE_MCP_DISABLE_DELETE`. |
+| `_plugin_visibility.py` | Lists plugin tools only when their flag is on. |
+| `_address_visibility.py`, `_public_url.py` | Work out the server's public URL, and list `create_upload_ticket` only when there is one. |
+| `_upload_store.py`, `_caller.py` | Staged uploads, and the caller identity each one is bound to. |
+| `_notifications.py`, `_notifications_middleware.py`, `_notification_budget.py` | Email hints in tool descriptions, and the warning when one caller sends many notification emails. |
+| `_text_formatting.py`, `_text_formatting_middleware.py` | Detect Redmine's text markup and add its syntax rules to the text-writing tools. |
+| `_helpdesk_filters.py` | The Helpdesk filters and ticket data of `list_redmine_issues`. |
+| `_annotations.py` | MCP `ToolAnnotations` for every tool. |
 | `_tool_error_middleware.py` | FastMCP middleware that surfaces tool-validation errors with a clean payload. |
 | `oauth_scopes.py` | `READ_SCOPES` / `WRITE_SCOPES` inventory + `advertised_scopes()` used by both the protected-resource and AS-metadata discovery documents. |
 | `extensions.py` | The public — and for now provisional — surface an out-of-tree extension imports: `ExtensionSpec`, `register_extension`, and the helpers a tool needs, re-exported without their leading underscore. `main.py` imports the modules `REDMINE_MCP_EXTENSIONS` names. |
@@ -192,7 +203,7 @@ line, and function if a blocking call is left on the loop.
 
 ### Adding a new `manage_X` tool
 
-The 9 `manage_X` tools (plus `manage_redmine_version`) follow a consistent pattern via the `@action_dispatch` decorator. Example:
+The `manage_X` tools follow a consistent pattern via the `@action_dispatch` decorator. Example:
 
 ```python
 from .._decorators import ActionMode, action_dispatch
@@ -640,8 +651,6 @@ version-touching action (`pyproject.toml`, `server.json`, `uv.lock`,
 MCP Registry publish. **Never bump versions by hand**; contributors only add
 entries under `## [Unreleased]` in `CHANGELOG.md`.
 
-See [RELEASE_SOP.md](../RELEASE_SOP.md) for complete release procedures.
-
 ## Community Guidelines
 
 ### Code of Conduct
@@ -677,25 +686,10 @@ redmine-mcp-server/
 ├── src/redmine_mcp_server/
 │   ├── main.py              # Entry point; build_authenticated_app() mounts the MCP app + discovery routes (oauth / oauth-proxy / api-key-login)
 │   ├── server.py            # Owns the shared `mcp = FastMCP(...)` instance; _select_auth_provider() picks the auth provider
-│   ├── tools/               # 21 per-resource tool modules (53 core + 20 plugin-gated + 1 admin-gated)
-│   ├── apps/                # Interactive MCP Apps: triage board + project dashboard (4 tools)
-│   ├── _auth.py             # RedmineAuthProvider (introspection + AS-metadata + revoke), oauth mode
-│   ├── _oauth_proxy.py      # OAuthProxy factory (DCR + authorize/token/revoke proxy), oauth-proxy mode
-│   ├── _api_key_login.py    # Self-issuing OAuth provider + encrypted key store, api-key-login mode
-│   ├── _api_key_login_routes.py  # /login page that collects the API key, api-key-login mode
-│   ├── _mount.py            # Public base-URL / MCP-path / mount-prefix helpers
-│   ├── _client.py           # Redmine connection (legacy singleton; per-request bearer for oauth / oauth-proxy; bound key for api-key-login)
-│   ├── _errors.py           # Exception → user-friendly dict
-│   ├── _validation.py       # Input validators
-│   ├── _serialization.py    # Serializer helpers + `wrap_insecure_content`
-│   ├── _env.py              # Environment-flag accessors
-│   ├── _custom_fields.py    # Custom-field parsing/coercion
-│   ├── _ssrf.py             # SSRF protection for upload_file source_url
-│   ├── _cleanup.py          # Background attachment cleanup task
-│   ├── _http_routes.py      # Starlette routes (/health w/ introspection + legacy redmine probe, /files, /uploads, /cleanup/status)
-│   ├── _decorators.py       # `@action_dispatch` decorator + `ActionMode` enum
-│   ├── _offload.py          # `@offloaded` / `in_thread()`: keep blocking calls off the event loop
-│   ├── _tool_error_middleware.py  # FastMCP middleware that normalizes tool validation errors
+│   ├── tools/               # 21 per-resource tool modules (47 core + 20 plugin-gated + 1 admin-gated)
+│   ├── apps/                # Interactive MCP Apps: triage board, project dashboard, project timeline (6 tools)
+│   ├── _*.py               # Shared private modules, listed under "Shared helpers" above
+│   ├── extensions.py        # Public surface for out-of-tree extensions
 │   ├── oauth_scopes.py      # READ_SCOPES / WRITE_SCOPES inventory + advertised_scopes()
 │   └── file_manager.py      # Attachment file storage manager
 ├── tests/                   # Comprehensive test suite
@@ -703,7 +697,10 @@ redmine-mcp-server/
 │   ├── tool-reference.md    # Tool usage documentation
 │   ├── troubleshooting.md   # Troubleshooting guide
 │   ├── oauth-setup.md       # OAuth2 multi-tenant setup walkthrough
-│   ├── api-key-login-auth.md  # api-key-login mode guide
+│   ├── api-key-login-auth.md    # api-key-login mode guide
+│   ├── legacy-per-user-auth.md  # legacy-per-user mode guide
+│   ├── trusted-header-auth.md   # trusted-header mode guide
+│   ├── roadmap.md           # Project roadmap
 │   ├── extensions.md        # Tools for an in-house Redmine plugin
 │   └── contributing.md      # This file
 ├── .env.example            # Environment configuration template
@@ -714,7 +711,7 @@ redmine-mcp-server/
 
 ### Core Components
 
-- **`main.py`**: Entry point. In an authenticated mode (`oauth`, `oauth-proxy` or `api-key-login`), `build_authenticated_app()` mounts the FastMCP app under the `REDMINE_MCP_BASE_URL` path prefix and adds the provider's `get_well_known_routes()` (discovery) plus `/health`, `/files`, `/uploads`, `/cleanup/status`; in legacy mode it returns `mcp.http_app(stateless_http=True)`. Tool registration is triggered via `from . import tools`. No Starlette middleware is added; auth lives inside FastMCP via the `auth=` constructor parameter.
+- **`main.py`**: Entry point. In an authenticated mode (`oauth`, `oauth-proxy` or `api-key-login`), `build_authenticated_app()` mounts the FastMCP app under the `REDMINE_MCP_BASE_URL` path prefix and adds the provider's `get_well_known_routes()` (discovery) plus `/health`, `/files`, `/uploads`, `/cleanup/status`; in legacy mode it returns `mcp.http_app(stateless_http=True)`. Tool registration is triggered via `from . import tools`. Auth lives inside FastMCP via the `auth=` constructor parameter; `trusted-header` mode is the one that adds a Starlette middleware (`TrustedHeaderMiddleware`).
 - **`server.py`**: Owns the shared `mcp = FastMCP("redmine_mcp_tools", auth=...)` instance imported by every tool module. `_select_auth_provider(auth_mode)` returns `build_remote_auth()` (a `RedmineAuthProvider`) for `oauth`, `build_oauth_proxy()` (a FastMCP `OAuthProxy`) for `oauth-proxy`, `build_api_key_login()` (an `ApiKeyLoginProvider`) for `api-key-login`, and `None` for legacy.
 - **`_auth.py`** (`oauth` mode): `build_remote_auth()` returns a `RedmineAuthProvider`, a `RemoteAuthProvider` subclass that composes `IntrospectionTokenVerifier` (RFC 7662 against Doorkeeper's `/oauth/introspect`) and additionally serves the RFC 8414 AS-metadata mirror and the RFC 7009 `/revoke` route. Reads `REDMINE_INTROSPECT_CLIENT_ID` / `_SECRET` via `_env.require_introspection_credentials()` (fail-fast on startup).
 - **`_oauth_proxy.py`** (`oauth-proxy` mode): `build_oauth_proxy()` returns a FastMCP `OAuthProxy` that makes the MCP server the OAuth authorization server for clients (DCR + `/authorize` / `/token` / `/register`) and proxies upstream to Redmine/Doorkeeper, validating tokens with the same `IntrospectionTokenVerifier`. Keeps consent external (`require_authorization_consent="external"`), requires `REDMINE_MCP_JWT_SIGNING_KEY`, and restricts client redirect URIs to loopback by default (`get_allowed_client_redirect_uris()`).
