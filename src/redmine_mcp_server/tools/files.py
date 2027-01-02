@@ -543,6 +543,13 @@ async def get_redmine_attachment(
             # asked under, and the credentials would go to whatever it names.
             download_url = f"{client.url}/attachments/download/{attachment_id}"
 
+            # Both before the directory is made, so that a bad setting or a
+            # refused download leaves none.
+            lifetime = timedelta(
+                minutes=float(os.getenv("ATTACHMENT_EXPIRES_MINUTES", "60"))
+            )
+            response = client.download(download_url, savepath=None)
+
             # Prepare UUID-based storage directory
             attachments_dir = Path(os.getenv("ATTACHMENTS_DIR", "./attachments"))
             attachments_dir.mkdir(parents=True, exist_ok=True)
@@ -570,7 +577,6 @@ async def get_redmine_attachment(
                 "ATTACHMENT_MAX_DOWNLOAD_BYTES",
                 _ATTACHMENT_MAX_DOWNLOAD_BYTES_DEFAULT,
             )
-            response = client.download(download_url, savepath=None)
 
             try:
                 byte_count = 0
@@ -587,16 +593,14 @@ async def get_redmine_attachment(
                                 )
                             }
                         fh.write(chunk)
+                # Atomic rename: temp -> final
+                os.rename(str(temp_path), str(final_path))
             except Exception:
                 _cleanup_uuid_dir(uuid_dir, temp_path)
                 raise
 
-            # Atomic rename: temp -> final
-            os.rename(str(temp_path), str(final_path))
-
             # Write metadata for the cleanup manager
-            expires_minutes = float(os.getenv("ATTACHMENT_EXPIRES_MINUTES", "60"))
-            expires_at = datetime.now(timezone.utc) + timedelta(minutes=expires_minutes)
+            expires_at = datetime.now(timezone.utc) + lifetime
             file_size = final_path.stat().st_size
             absolute_path = str(final_path.resolve())
 
@@ -617,13 +621,7 @@ async def get_redmine_attachment(
                     json.dump(metadata, fh, indent=2)
                 os.rename(str(temp_metadata), str(metadata_file))
             except (OSError, IOError, ValueError) as exc:
-                try:
-                    if temp_metadata.exists():
-                        temp_metadata.unlink()
-                    if final_path.exists():
-                        final_path.unlink()
-                except OSError:
-                    pass
+                _cleanup_uuid_dir(uuid_dir, temp_metadata, final_path)
                 return {"error": f"Failed to save metadata: {exc}"}
 
             # Mode detection:

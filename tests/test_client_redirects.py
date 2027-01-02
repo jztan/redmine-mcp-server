@@ -7,15 +7,23 @@ machine under another name (``localhost`` instead of ``127.0.0.1``).
 
 import json
 import os
+import ssl
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from redminelib.exceptions import HTTPProtocolError
 from requests.adapters import BaseAdapter
-from requests.models import Response
+from requests.exceptions import SSLError
+from requests.models import Request, Response
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -38,7 +46,7 @@ CREDENTIAL_HEADERS = (
 class _Server:
     """Answers every request with ``routes[path]``, and records it."""
 
-    def __init__(self):
+    def __init__(self, cert=None, client_ca=None):
         self.received = []
         self.routes = {}
         outer = self
@@ -58,6 +66,10 @@ class _Server:
                         "path": path,
                         "body": body,
                         "credentials": {k: v for k, v in sent.items() if v},
+                        "client_cert": bool(
+                            isinstance(self.connection, ssl.SSLSocket)
+                            and self.connection.getpeercert(binary_form=True)
+                        ),
                     }
                 )
                 status, headers, payload = outer.routes.get(path, (404, {}, b""))
@@ -72,6 +84,13 @@ class _Server:
 
         self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self._http.server_port
+        if cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert)
+            if client_ca:
+                context.verify_mode = ssl.CERT_OPTIONAL
+                context.load_verify_locations(client_ca)
+            self._http.socket = context.wrap_socket(self._http.socket, server_side=True)
         threading.Thread(
             target=self._http.serve_forever, args=(0.01,), daemon=True
         ).start()
@@ -331,3 +350,250 @@ class TestGetRedmineAttachment:
         with open(result["file_path"], "rb") as downloaded:
             assert downloaded.read() == b"right"
         assert result["filename"] == "a.txt"
+
+
+class TestFailedDownloads:
+    """A download that fails leaves nothing in ATTACHMENTS_DIR."""
+
+    @pytest.fixture
+    def attachment(self, redmine, monkeypatch, tmp_path):
+        redmine.json(
+            "/attachments/7.json", {"attachment": {"id": 7, "filename": "a.txt"}}
+        )
+        redmine.routes["/attachments/download/7"] = (200, {}, b"content")
+        monkeypatch.setattr(_client, "redmine", _client._new_client(**KEY))
+        monkeypatch.setenv("ATTACHMENTS_DIR", str(tmp_path))
+        return tmp_path
+
+    async def test_when_the_server_refuses_the_file(self, redmine, attachment):
+        redmine.routes["/attachments/download/7"] = (500, {}, b"")
+
+        result = await get_redmine_attachment(7)
+
+        assert result["code"] == "SERVER_ERROR"
+        assert list(attachment.iterdir()) == []
+
+    async def test_when_the_record_cannot_be_written(self, attachment, monkeypatch):
+        def full_disk(*args, **kwargs):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr("redmine_mcp_server.tools.files.json.dump", full_disk)
+
+        result = await get_redmine_attachment(7)
+
+        assert "Failed to save metadata" in result["error"]
+        assert list(attachment.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "expiry, failing", [("1h", None), ("inf", None), ("60", "rename")]
+    )
+    async def test_when_a_later_step_fails(
+        self, attachment, monkeypatch, expiry, failing
+    ):
+        def fail(*args, **kwargs):
+            raise OSError("Input/output error")
+
+        monkeypatch.setenv("ATTACHMENT_EXPIRES_MINUTES", expiry)
+        if failing:
+            monkeypatch.setattr(f"redmine_mcp_server.tools.files.os.{failing}", fail)
+
+        result = await get_redmine_attachment(7)
+
+        assert "error" in result
+        assert list(attachment.iterdir()) == []
+
+
+@pytest.fixture(scope="module")
+def certificate(tmp_path_factory):
+    """Makes self-signed certificates for 127.0.0.1 and localhost."""
+    directory = tmp_path_factory.mktemp("certificates")
+
+    def make(name):
+        key = ec.generate_private_key(ec.SECP256R1())
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        now = datetime.now(timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(
+                x509.SubjectAlternativeName(
+                    [
+                        x509.DNSName("localhost"),
+                        x509.IPAddress(ip_address("127.0.0.1")),
+                    ]
+                ),
+                critical=False,
+            )
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+            .sign(key, hashes.SHA256())
+        )
+        path = directory / f"{name}.pem"
+        path.write_bytes(
+            cert.public_bytes(serialization.Encoding.PEM)
+            + key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        return str(path)
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def storage_cert(certificate):
+    return certificate("storage")
+
+
+@pytest.fixture
+def storage(storage_cert):
+    """File storage on https, on another host than Redmine."""
+    server = _Server(storage_cert)
+    server.routes["/stored"] = (200, {}, b"content")
+    yield server
+    server.close()
+
+
+class TestDownloadsFromHttpToHttps:
+    def test_the_file_is_returned(self, redmine, storage, storage_cert, monkeypatch):
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", storage_cert)
+        redmine.redirect("/file", f"https://localhost:{storage.port}/stored")
+        client = _client._new_client(**KEY)
+
+        response = client.download(f"{client.url}/file")
+
+        assert response.content == b"content"
+        assert [r["credentials"] for r in storage.received] == [{}]
+
+
+class TestSslSettingsOfDownloads:
+    """REDMINE_SSL_* is about Redmine, not about where a download ends up."""
+
+    @pytest.fixture(scope="class")
+    def redmine_cert(self, certificate):
+        return certificate("redmine")
+
+    @pytest.fixture
+    def download(self, redmine_cert, storage, monkeypatch):
+        """Downloads from an https Redmine that redirects to the storage."""
+        server = _Server(redmine_cert)
+        server.redirect("/file", f"https://localhost:{storage.port}/stored")
+        for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(_client, "REDMINE_URL", f"https://127.0.0.1:{server.port}")
+
+        def run(verify=True, ca=None, client_cert=None):
+            monkeypatch.setattr(_client, "REDMINE_SSL_VERIFY", verify)
+            monkeypatch.setattr(_client, "REDMINE_SSL_CERT", ca)
+            monkeypatch.setattr(_client, "REDMINE_SSL_CLIENT_CERT", client_cert)
+            client = _client._new_client(**KEY)
+            return client.download(f"{client.url}/file").content
+
+        yield run
+        server.close()
+
+    def test_storage_is_checked_when_checks_are_off_for_redmine(
+        self, download, storage
+    ):
+        with pytest.raises(SSLError):
+            download(verify=False)
+
+        assert storage.received == []
+
+    @pytest.mark.parametrize("variable", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
+    def test_storage_may_use_a_certificate_the_system_trusts(
+        self, download, redmine_cert, storage_cert, monkeypatch, variable
+    ):
+        monkeypatch.setenv(variable, storage_cert)
+
+        assert download(ca=redmine_cert) == b"content"
+
+    def test_storage_may_use_the_ca_configured_for_redmine(
+        self, download, redmine_cert, storage_cert, tmp_path
+    ):
+        bundle = tmp_path / "bundle.pem"
+        with open(redmine_cert) as one, open(storage_cert) as two:
+            bundle.write_text(one.read() + two.read())
+
+        assert download(ca=str(bundle)) == b"content"
+
+    def test_storage_gets_no_client_certificate(
+        self, redmine_cert, storage_cert, monkeypatch
+    ):
+        # Separate servers: this storage asks for a client certificate.
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", storage_cert)
+        other = _Server(storage_cert, client_ca=redmine_cert)
+        other.routes["/stored"] = (200, {}, b"content")
+        server = _Server(redmine_cert, client_ca=redmine_cert)
+        server.redirect("/file", f"https://localhost:{other.port}/stored")
+        monkeypatch.setattr(_client, "REDMINE_URL", f"https://127.0.0.1:{server.port}")
+        monkeypatch.setattr(_client, "REDMINE_SSL_CERT", redmine_cert)
+        monkeypatch.setattr(_client, "REDMINE_SSL_CLIENT_CERT", redmine_cert)
+        try:
+            client = _client._new_client(**KEY)
+            client.download(f"{client.url}/file")
+        finally:
+            server.close()
+            other.close()
+
+        assert [r["client_cert"] for r in server.received] == [True]
+        assert [r["client_cert"] for r in other.received] == [False]
+
+    def test_the_error_names_the_storage(self, download, storage):
+        with pytest.raises(SSLError) as raised:
+            download(verify=False)
+
+        result = _handle_redmine_error(raised.value, "downloading")
+
+        assert result["code"] == "SSL_ERROR"
+        assert f"https://localhost:{storage.port}" in result["error"]
+        assert "/stored" not in result["error"]
+        assert _client.REDMINE_URL not in result["error"]
+
+    def test_the_error_still_names_redmine_when_redmine_moved_to_https(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(_client, "REDMINE_URL", "http://redmine.invalid")
+        request = Request("GET", "https://redmine.invalid/issues.json").prepare()
+
+        result = _handle_redmine_error(SSLError(request=request), "reading")
+
+        assert "connecting to http://redmine.invalid." in result["error"]
+
+    def test_a_signed_storage_url_is_not_logged(self, caplog):
+        request = Request("GET", "https://files.invalid/a?sig=secret").prepare()
+        error = SSLError("failed with url: /a?sig=secret", request=request)
+
+        _handle_redmine_error(error, "downloading")
+
+        assert "https://files.invalid" in caplog.text
+        assert "secret" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "configured, requested",
+        [
+            ("https://b\u00fccher.example", "https://xn--bcher-kva.example/x"),
+            ("https://Redmine.example:443/sub/", "https://redmine.example/x"),
+            ("http://redmine.example", "https://redmine.example/x"),
+        ],
+    )
+    def test_redmine_is_recognised_however_its_url_is_written(
+        self, monkeypatch, configured, requested
+    ):
+        monkeypatch.setattr(_client, "REDMINE_URL", configured)
+
+        assert not _client.is_other_host(requested)
+
+    @pytest.mark.parametrize("configured", [None, "", "not a url"])
+    def test_without_a_usable_redmine_url_every_host_is_another(
+        self, monkeypatch, configured
+    ):
+        monkeypatch.setattr(_client, "REDMINE_URL", configured)
+
+        assert _client.is_other_host("https://files.example/x")

@@ -198,21 +198,38 @@ def _build_requests_config() -> dict:
     return requests_config
 
 
+def url_address(url: str) -> str:
+    """Scheme, host and port of a URL that Redmine redirected to.
+
+    The rest is whatever the answering server put there, and may carry
+    credentials.
+    """
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = f":{parsed.port}" if parsed.port else ""
+    except ValueError:  # not a number, or out of range
+        port = ""
+    return f"{parsed.scheme}://{host}{port}"
+
+
+def is_other_host(url: str) -> bool:
+    """Whether a URL is somewhere credentials for Redmine must not go."""
+    try:
+        # As requests writes it: an internationalised host name in punycode.
+        redmine = requests.Request("GET", REDMINE_URL).prepare().url
+    except requests.exceptions.RequestException:
+        redmine = ""
+    return requests.Session().should_strip_auth(redmine, url)
+
+
 class RedirectRefusedError(Exception):
     """Redmine answered an API request with a redirect to another address."""
 
     def __init__(self, url: str) -> None:
-        # Scheme, host and port only: the rest of the URL is whatever the
-        # answering server put there, and may carry credentials.
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        if ":" in host:
-            host = f"[{host}]"
-        try:
-            port = f":{parsed.port}" if parsed.port else ""
-        except ValueError:  # not a number, or out of range
-            port = ""
-        self.address = f"{parsed.scheme}://{host}{port}"
+        self.address = url_address(url)
         super().__init__(f"Redirect to {self.address} refused")
 
 
@@ -251,6 +268,26 @@ class _RedmineSession(requests.Session):
             return
         super().rebuild_auth(prepared_request, response)
 
+    def send(self, request, **kwargs):
+        # requests reuses the first request's certificate settings for every
+        # redirect, but REDMINE_SSL_* describes Redmine only. Another host is
+        # always checked, and never sees the client certificate.
+        if not is_other_host(request.url):
+            return super().send(request, **kwargs)
+        configured = kwargs.get("verify")
+        kwargs["cert"] = None
+        kwargs["verify"] = (
+            os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or True
+        )
+        try:
+            return super().send(request, **kwargs)
+        except requests.exceptions.SSLError:
+            # Storage may also share Redmine's private CA.
+            if not isinstance(configured, str) or configured == kwargs["verify"]:
+                raise
+            kwargs["verify"] = configured
+            return super().send(request, **kwargs)
+
 
 class TimeoutSyncEngine(SyncEngine):
     """SyncEngine that puts REDMINE_TIMEOUT on every request.
@@ -285,6 +322,19 @@ class TimeoutSyncEngine(SyncEngine):
         for param, value in params.items():
             setattr(session, param, value)
         return session
+
+    def process_response(self, response):
+        # python-redmine rejects any redirect between http and https. File
+        # storage is often on https when Redmine is not, so a download may go
+        # that way; the check reads the history, and nothing else does.
+        if (
+            self.return_raw_response
+            and response.history
+            and response.history[0].request.url.startswith("http:")
+            and response.request.url.startswith("https:")
+        ):
+            response.history = []
+        return super().process_response(response)
 
     @staticmethod
     def construct_request_kwargs(method, headers, params, data):

@@ -7,6 +7,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- `get_redmine_attachment` works when `REDMINE_URL` is `http://` and Redmine
+  redirects the download to file storage on `https://`. It failed with
+  `PROTOCOL_MISMATCH` after the file had already been fetched
+  ([#534](https://github.com/jztan/redmine-mcp-server/issues/534)).
+- The `REDMINE_SSL_*` settings no longer apply to another host or port that
+  Redmine redirects an attachment download to. Its certificate is now checked
+  even with `REDMINE_SSL_VERIFY=false`, may come from a public CA when
+  `REDMINE_SSL_CERT` is set, and the host is not sent the client certificate. If that host uses a
+  private CA that `REDMINE_SSL_CERT` does not cover, set `REQUESTS_CA_BUNDLE`
+  to a file with that CA and the public CAs
+  ([#535](https://github.com/jztan/redmine-mcp-server/issues/535)).
+- A failed attachment download no longer leaves an empty folder or part of the
+  file in `ATTACHMENTS_DIR`
+  ([#536](https://github.com/jztan/redmine-mcp-server/issues/536)).
 
 ## [2.29.0] - 2027-01-02
 ### Added

@@ -154,6 +154,8 @@ though the transfer itself completed.
 
    If verification still fails with `certificate verify failed` after disabling it, check whether an HTTPS proxy is in play: with `HTTPS_PROXY=https://...`, the proxy's own certificate is verified regardless of this setting, and the error is reported against the destination host. Point the proxy variable at an `http://` endpoint, or add the proxy's CA to the trust store on the machine running the server.
 
+   The `REDMINE_SSL_*` settings are for Redmine only. If Redmine redirects an attachment download to file storage on another host or port, that host's certificate is always checked, even with `REDMINE_SSL_VERIFY=false`, and it never receives the client certificate. It may use a certificate from a public CA or from the one in `REDMINE_SSL_CERT`. For any other private CA, set `REQUESTS_CA_BUNDLE` to a file with that CA and the public CAs. The file replaces the default list of CAs, and Redmine is checked against it too unless `REDMINE_SSL_VERIFY=false` or `REDMINE_SSL_CERT` is set.
+
 5. **Certificate File Not Found**
 
    **Symptoms:**
