@@ -275,6 +275,10 @@ FINANCE_WRITE_SCOPES: list[str] = [
     "add_operations",  # manage_finance_operation(action=create)
     "edit_operations",  # manage_finance_operation(action=update)
     "delete_operations",  # manage_finance_operation(action=delete)
+    # The plugin drops is_approved without it, and refuses any edit of an
+    # operation that is already approved (#540). Not required in TOOL_SCOPES:
+    # with approval off in the Finance settings nothing checks it.
+    "approve_operations",
     "edit_accounts",  # manage_finance_account(action=create|update)
     "delete_accounts",  # manage_finance_account(action=delete)
 ]

@@ -301,7 +301,7 @@ Notes:
   `edit_invoice_payments`. `manage_finance_account` and `manage_finance_operation`
   sit behind `REDMINE_FINANCE_ENABLED`, which advertises `view_finances` always
   and, unless read-only, `add_operations`, `edit_operations`, `delete_operations`,
-  `edit_accounts` and `delete_accounts`. Tick them on the Redmine OAuth
+  `approve_operations`, `edit_accounts` and `delete_accounts`. Tick them on the Redmine OAuth
   application before turning a flag on, or narrow `REDMINE_MCP_SCOPES`; otherwise
   consent fails with `invalid_scope`. Both families enforce their scopes: each
   write action needs its own permission plus the view permission, because the
